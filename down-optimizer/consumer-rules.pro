@@ -1,0 +1,3 @@
+-keep class com.projectdown.stack.optimizer.OptimizationConfig { *; }
+-keep class com.projectdown.stack.optimizer.DownOptimizer { *; }
+-dontwarn com.google.ai.edge.litert.**

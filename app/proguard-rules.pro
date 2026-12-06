@@ -1,0 +1,29 @@
+# =============================================================================
+# HealthIndia360 — R8 / ProGuard keep rules
+#
+# Keep only what is reached by reflection or by name from the manifest.
+# AndroidX / Compose / coroutines / Startup ship their own consumer rules, so the
+# old blanket "-keep class androidx.compose.** { *; }" style rules are gone: they
+# defeated shrinking and made the APK bigger and slower to load.
+# =============================================================================
+
+-keepattributes *Annotation*, Signature, SourceFile, LineNumberTable, Exceptions
+
+# Referenced only by name from AndroidManifest <meta-data>, so R8 cannot see it
+# and would otherwise strip it, silently disabling Python startup in release.
+-keep class com.healthindia360.app.PythonInitializer { *; }
+
+# ViewModelProvider's default factory builds ViewModels reflectively through
+# their (Application) constructor.
+-keepclassmembers class * extends androidx.lifecycle.ViewModel {
+    <init>(...);
+}
+
+# Chaquopy (embedded Python) + the bridges that call into it.
+-keep class com.chaquo.python.** { *; }
+-keep class com.healthindia360.app.python.** { *; }
+
+# The sandbox API 37 platform package omits this API-23 framework stub even
+# though AndroidX references it behind an API-level guard. The class exists on
+# supported devices; suppress only this missing compile-stub warning.
+-dontwarn android.hardware.fingerprint.FingerprintManager

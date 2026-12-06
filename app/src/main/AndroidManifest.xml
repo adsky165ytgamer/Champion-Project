@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Gated hardware step-counter hook (sensor honesty: manual entry stays primary) -->
+    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
+
+    <!-- Step sensor is optional: the app works with manual entry on devices without it -->
+    <uses-feature android:name="android.hardware.sensor.stepcounter" android:required="false" />
+
+    <application
+        android:name=".HealthIndia360App"
+        android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.HealthIndia360">
+
+        <!-- Jetpack App Startup: discovers PythonInitializer and starts the
+             Chaquopy interpreter off the main thread. Replaces the manual
+             bridge-init chain that previously ran in Application.onCreate(). -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.startup.extra.INITIALIZER_CLASS"
+                android:value="com.healthindia360.app.PythonInitializer" />
+            <meta-data
+                android:name="com.projectdown.stack.core.DownStackInitializer"
+                android:value="androidx.startup" />
+        </provider>
+
+        <profileable android:shell="true" />
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:theme="@style/Theme.HealthIndia360">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

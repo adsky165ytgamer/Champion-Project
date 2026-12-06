@@ -1,0 +1,132 @@
+plugins {
+    id("org.jetbrains.kotlin.android")
+    id("com.android.application")
+    id("org.jetbrains.kotlin.plugin.compose")
+    id("com.chaquo.python")
+}
+
+val configuredTargetSdk = (findProperty("down.targetSdk")?.toString()?.toIntOrNull() ?: 35)
+    .also { require(it in 30..37) { "down.targetSdk must be between 30 and 37" } }
+val configuredAbiMode = findProperty("down.abi")?.toString() ?: "64bit"
+val resolvedAbiFilters = when (configuredAbiMode) {
+    "64bit" -> listOf("arm64-v8a", "x86_64")
+    "32bit" -> listOf("armeabi-v7a", "x86")
+    "universal" -> listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+    else -> error("Invalid down.abi='$configuredAbiMode'")
+}
+
+android {
+    namespace = "com.healthindia360.app"
+    compileSdk = 37
+
+    defaultConfig {
+        applicationId = "com.healthindia360.app"
+        minSdk = 30
+        targetSdk = configuredTargetSdk
+        versionCode = 1
+        versionName = "1.0"
+
+        // Chaquopy: bundle Python 3.11 inside the APK for the target ABIs
+        ndk {
+            abiFilters.addAll(resolvedAbiFilters)
+        }
+    }
+
+    // Permanent keystore for signing every APK with a stable certificate.
+    signingConfigs {
+        create("healthindia360") {
+            storeFile = file("keystore/healthindia360.jks")
+            storePassword = "healthindia360"
+            keyAlias = "healthindia360"
+            keyPassword = "healthindia360"
+        }
+    }
+
+    buildTypes {
+        debug {
+            // Sign debug APKs with the same permanent keystore for consistency.
+            signingConfig = signingConfigs.getByName("healthindia360")
+        }
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+            signingConfig = signingConfigs.getByName("healthindia360")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    buildFeatures {
+        compose = true
+    }
+    // Lint vital runs during release assembly but is a heavy task that exceeds
+    // the sandbox's metaspace cap. It does not affect the produced APK, so skip
+    // release-build lint vitals (lint still runs on the IDE/CI if desired).
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
+    packaging {
+        resources {
+            excludes += "/META-INF/{DEPENDENCIES,LICENSE,LICENSE.txt,NOTICE,NOTICE.txt}"
+        }
+    }
+}
+
+// Kotlin 2.3+ compiler DSL (kotlinOptions is removed)
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
+}
+
+// Chaquopy 15+ top-level DSL: configure embedded Python
+chaquopy {
+    defaultConfig {
+        version = "3.11"
+        buildPython("/usr/bin/python3")
+    }
+}
+
+dependencies {
+    implementation(project(":down-stack-core"))
+    implementation(project(":down-optimizer"))
+    implementation(project(":down-adaptive"))
+
+    val composeBom = platform("androidx.compose:compose-bom:2024.09.00")
+    implementation(composeBom)
+    androidTestImplementation(composeBom)
+
+    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.activity:activity-compose:1.9.2")
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.ui:ui-graphics")
+    implementation("androidx.compose.ui:ui-tooling-preview")
+    implementation("androidx.compose.material3:material3")
+    // Only 4 icons are used (Add, Check, DateRange, Delete) — all present in
+    // the core icon set. Using material-icons-core instead of the huge
+    // material-icons-extended AAR keeps both R8 memory pressure and APK size
+    // minimal (extended ships thousands of unused icons).
+    implementation("androidx.compose.material:material-icons-core")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.4")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.4")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.4")
+
+    // Splash screen: instant startup handoff, avoids a blank frame on cold start.
+    implementation("androidx.core:core-splashscreen:1.0.1")
+
+    // Baseline / startup profiles: install captured profiles to speed cold start.
+    implementation("androidx.profileinstaller:profileinstaller:1.3.1")
+
+    // Jetpack App Startup: consolidated, lazy ContentProvider initialisation.
+    implementation("androidx.startup:startup-runtime:1.1.1")
+
+    debugImplementation("androidx.compose.ui:ui-tooling")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
+}

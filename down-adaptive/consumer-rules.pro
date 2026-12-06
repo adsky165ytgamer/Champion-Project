@@ -1,0 +1,2 @@
+-keep class com.projectdown.stack.adaptive.PreflightReport { *; }
+-keep class com.projectdown.stack.adaptive.DeviceTuningDecision { *; }
