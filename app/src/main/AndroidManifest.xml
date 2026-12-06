@@ -5,6 +5,10 @@
     <!-- Gated hardware step-counter hook (sensor honesty: manual entry stays primary) -->
     <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
 
+    <!-- Optional sleep reminders (user opt-in; Android 13+ asks at the moment the switch is turned on) -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
     <!-- Step sensor is optional: the app works with manual entry on devices without it -->
     <uses-feature android:name="android.hardware.sensor.stepcounter" android:required="false" />
 
@@ -33,7 +37,14 @@
                 android:value="androidx.startup" />
         </provider>
 
-        <profileable android:shell="true" />
+        <!-- Daily sleep reminders + re-arming after reboot -->
+        <receiver
+            android:name=".reminder.SleepReminderReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
 
         <activity
             android:name=".MainActivity"

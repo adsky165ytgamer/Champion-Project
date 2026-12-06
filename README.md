@@ -10,6 +10,7 @@ embedded **Python** abstraction layer running inside the app via the **Chaquopy*
 | **Water Tracker** | Log water intake (time + amount), repeating hourly schedules, today's total in ml + glasses, goal progress. |
 | **Step Counter** | Manual step entry + quick presets, distance from stride, walk-type estimates, daily step goal, gated sensor hook, daily log. |
 | **Exercise Tracker** | Log sessions (Running / Walking / Cycling / Strength / Yoga / Custom) with dynamic per-type fields, saved routines with hydration timing, hero summary. |
+| **Sleep Tracker** | Log sleep sessions with bedtime, wake time, duration, quality, notes, daily goal, seven-day average, typical sleep window, undo, and optional reminders. |
 
 ## Architecture
 
@@ -18,7 +19,7 @@ app/src/main/
 ├── AndroidManifest.xml
 ├── java/com/healthindia360/app/
 │   ├── HealthIndia360App.kt          # Application class
-│   ├── MainActivity.kt               # 3-tab UI (Water / Steps / Exercise)
+│   ├── MainActivity.kt               # 4-tab UI (Water / Steps / Exercise / Sleep)
 │   ├── PythonInitializer.kt         # App Startup: boots Chaquopy on a background thread
 │   ├── cache/ViewCache.kt           # Bounded LruCache for UI state
 │   ├── data/                        # Repositories + data models (Kotlin-first)
@@ -28,28 +29,50 @@ app/src/main/
 │   │   ├── StepModel.kt             # Steps data models
 │   │   ├── ExerciseRepository.kt    # Exercise repository
 │   │   ├── ExerciseModel.kt         # Exercise data models
+│   │   ├── SleepRepository.kt        # Sleep persistence, averages, and typical window
+│   │   ├── SleepModel.kt             # Sleep data models and deterministic math
 │   │   └── TimeUtil.kt              # Date/time helpers
 │   ├── python/                      # Chaquopy bridges (Kotlin ↔ Python)
 │   │   ├── PythonBridge.kt          # Generic Python bridge + fallbacks
 │   │   ├── StepsBridge.kt           # Steps Python bridge
-│   │   └── ExerciseBridge.kt        # Exercise Python bridge
+│   │   ├── ExerciseBridge.kt        # Exercise Python bridge
+│   │   └── SleepBridge.kt            # Sleep Python bridge
 │   ├── sensor/
 │   │   └── StepSensorController.kt  # Hardware step sensor (gated, optional)
+│   ├── reminder/
+│   │   └── SleepReminders.kt         # Optional alarms and boot re-arming
 │   └── ui/
 │       ├── WaterTrackerViewModel.kt # Water UI state + IO-offloaded mutations
 │       ├── StepsViewModel.kt        # Steps UI state
 │       ├── ExerciseViewModel.kt     # Exercise UI state
+│       ├── SleepViewModel.kt         # Sleep UI state and reminders
+│       ├── SleepContent.kt           # Sleep screen
 │       ├── ExerciseContent.kt       # Exercise screen
 │       └── components/              # Composable UI components
 │           ├── Components.kt        # Water components (hero, presets, entries)
 │           ├── StepsComponents.kt   # Steps components
-│           └── ExerciseComponents.kt# Exercise components
+│           ├── ExerciseComponents.kt# Exercise components
+│           └── SleepComponents.kt   # Sleep components
 └── python/                          # Python abstraction layer (runs inside the app)
     ├── cache.py                     # Summary caching
     ├── water_tracker.py             # Water tracker Python API
     ├── steps.py                     # Steps Python API
-    └── exercise.py                  # Exercise Python API
+    ├── exercise.py                  # Exercise Python API
+    └── sleep.py                     # Sleep validation and summary API
 ```
+
+### Sleep and runtime integration
+
+Sleep data is stored locally under its own SharedPreferences namespace. The Kotlin
+sleep math and `python/sleep.py` use the same integer-based duration, rounding, and
+seven-day summary rules. The optional bedtime and morning reminders are disabled by
+default, use inexact alarms, and require notification permission on Android 13+.
+
+After at least two nights are logged, the repository derives a typical sleep window.
+The step sensor controller uses that window to batch hardware events during sleep,
+reducing overnight wake-ups. The sleep-enabled four-tab UI remains wrapped by the
+Down Adaptive runtime and continues to use the Down Stack optimizer and preflight
+initialization.
 
 ### Kotlin ↔ Python bridge
 
@@ -67,7 +90,7 @@ app/src/main/
 - **JDK 17+** (tested with JDK 21)
 - **Android SDK** — platform 37, build-tools 35+
 - **Gradle 8.11.1** (compatible with AGP 8.9.1)
-- **Python 3** at `/usr/local/bin/python3` (for Chaquopy's `buildPython`)
+- **Python 3.11+** (for Chaquopy's `buildPython`)
 
 ### Build a Release APK
 
@@ -77,7 +100,7 @@ export JAVA_HOME=/path/to/jdk17+
 export ANDROID_HOME=/path/to/Android/Sdk
 
 # 2. Build release APK
-cd HealthIndia360
+cd Champion-Project
 ./gradlew :app:assembleRelease
 
 # 3. The signed APK is at:

@@ -3,6 +3,7 @@ package com.healthindia360.app.data
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /**
  * Date/time helpers shared by the ViewModels, repositories and UI.
@@ -13,7 +14,7 @@ import java.time.format.DateTimeFormatter
  * entries were stamped with the wrong time.
  */
 object TimeUtil {
-    private val HHMM: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+    private val HHMM: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.US)
     private val TIME_REGEX = Regex("^([01]\\d|2[0-3]):[0-5]\\d$")
 
     fun todayStr(): String = LocalDate.now().toString()
@@ -28,5 +29,5 @@ object TimeUtil {
 
     fun toMinutes(time: String): Int = time.substring(0, 2).toInt() * 60 + time.substring(3, 5).toInt()
 
-    fun fromMinutes(minutes: Int): String = "%02d:%02d".format(minutes / 60, minutes % 60)
+    fun fromMinutes(minutes: Int): String = String.format(Locale.US, "%02d:%02d", minutes / 60, minutes % 60)
 }

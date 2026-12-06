@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi::class)
+
 package com.healthindia360.app
 
 import android.Manifest
@@ -28,6 +30,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
@@ -35,11 +39,15 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.healthindia360.app.R
+import com.healthindia360.app.data.SleepRepository
 import com.healthindia360.app.data.StridePreset
 import com.healthindia360.app.data.TimeUtil
 import com.healthindia360.app.data.WalkType
 import com.healthindia360.app.sensor.StepSensorController
 import com.healthindia360.app.ui.ExerciseViewModel
+import com.healthindia360.app.ui.SleepContent
+import com.healthindia360.app.ui.SleepViewModel
 import com.healthindia360.app.ui.StepsViewModel
 import com.healthindia360.app.ui.WaterTrackerViewModel
 import com.healthindia360.app.ui.ExerciseContent
@@ -56,11 +64,11 @@ import com.healthindia360.app.ui.components.WalkTypeSelector
 import com.healthindia360.app.ui.theme.HealthIndia360Theme
 import com.projectdown.stack.adaptive.DownAdaptiveRoot
 
-@OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
 class MainActivity : ComponentActivity() {
     private val waterViewModel: WaterTrackerViewModel by viewModels()
     private val stepsViewModel: StepsViewModel by viewModels()
     private val exerciseViewModel: ExerciseViewModel by viewModels()
+    private val sleepViewModel: SleepViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Install the splash screen BEFORE super.onCreate() so the system keeps
@@ -79,7 +87,8 @@ class MainActivity : ComponentActivity() {
                     HealthIndia360Root(
                         waterViewModel = waterViewModel,
                         stepsViewModel = stepsViewModel,
-                        exerciseViewModel = exerciseViewModel
+                        exerciseViewModel = exerciseViewModel,
+                        sleepViewModel = sleepViewModel
                     )
                 }
             }
@@ -93,6 +102,7 @@ class MainActivity : ComponentActivity() {
         waterViewModel.refresh()
         stepsViewModel.refresh()
         exerciseViewModel.refresh()
+        sleepViewModel.refresh()
     }
 }
 
@@ -101,7 +111,8 @@ class MainActivity : ComponentActivity() {
 private fun HealthIndia360Root(
     waterViewModel: WaterTrackerViewModel,
     stepsViewModel: StepsViewModel,
-    exerciseViewModel: ExerciseViewModel
+    exerciseViewModel: ExerciseViewModel,
+    sleepViewModel: SleepViewModel
 ) {
     var tab by rememberSaveable { mutableStateOf(0) }
     val waterState by waterViewModel.state.collectAsStateWithLifecycle()
@@ -115,7 +126,8 @@ private fun HealthIndia360Root(
                         when (tab) {
                             0 -> "HealthIndia360 · Water"
                             1 -> "HealthIndia360 · Steps"
-                            else -> "HealthIndia360 · Exercise"
+                            2 -> "HealthIndia360 · Exercise"
+                            else -> "HealthIndia360 · Sleep"
                         },
                         fontWeight = FontWeight.Bold
                     )
@@ -127,30 +139,23 @@ private fun HealthIndia360Root(
             )
         },
         bottomBar = {
-            // The Surface paints behind the system nav bar; the TabRow pads itself
-            // above it, so the tabs are never hidden under the gesture/3-button bar.
-            Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
-            TabRow(
-                selectedTabIndex = tab,
-                containerColor = Color.Transparent,
-                modifier = Modifier.navigationBarsPadding()
-            ) {
-                Tab(
-                    selected = tab == 0,
-                    onClick = { tab = 0 },
-                    text = { Text("Water") }
+            // NavigationBar pads itself for the system navigation bar (gesture or 3-button),
+            // so the tabs are never hidden behind it.
+            NavigationBar {
+                val items = listOf(
+                    "Water" to R.drawable.ic_nav_water,
+                    "Steps" to R.drawable.ic_nav_steps,
+                    "Exercise" to R.drawable.ic_nav_exercise,
+                    "Sleep" to R.drawable.ic_nav_sleep
                 )
-                Tab(
-                    selected = tab == 1,
-                    onClick = { tab = 1 },
-                    text = { Text("Steps") }
-                )
-                Tab(
-                    selected = tab == 2,
-                    onClick = { tab = 2 },
-                    text = { Text("Exercise") }
-                )
-            }
+                items.forEachIndexed { index, (label, icon) ->
+                    NavigationBarItem(
+                        selected = tab == index,
+                        onClick = { tab = index },
+                        icon = { Icon(painterResource(icon), contentDescription = null) },
+                        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    )
+                }
             }
         }
     ) { padding ->
@@ -164,7 +169,8 @@ private fun HealthIndia360Root(
             when (tab) {
                 0 -> WaterScreenContent(waterViewModel, waterState)
                 1 -> StepsScreenContent(stepsViewModel, stepsState)
-                else -> ExerciseContent(exerciseViewModel)
+                2 -> ExerciseContent(exerciseViewModel)
+                else -> SleepContent(sleepViewModel)
             }
         }
     }
@@ -369,7 +375,12 @@ private fun StepsScreenContent(
 
     // ---- Sensor (gated, unverified) ----
     val sensorController = remember(context) {
-        StepSensorController(context) { delta -> viewModel.addSensorSteps(delta) }
+        val sleepRepo = SleepRepository(context.applicationContext)
+        StepSensorController(
+            context = context,
+            onSteps = { delta -> viewModel.addSensorSteps(delta) },
+            quietWindow = { sleepRepo.quietWindow() }
+        )
     }
     val sensorStatus by sensorController.status.collectAsStateWithLifecycle()
     var askedPermission by rememberSaveable { mutableStateOf(false) }

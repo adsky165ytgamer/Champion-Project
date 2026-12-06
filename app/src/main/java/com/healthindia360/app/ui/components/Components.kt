@@ -176,7 +176,7 @@ fun EntryRow(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val mood = if (entry.isDrunk) "✓ Drunk" else "○ Pending"
+    val mood = if (entry.isDrunk) "Drunk" else "Pending"
     Card(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
@@ -240,9 +240,11 @@ fun EmptyState(modifier: Modifier = Modifier) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(
-                "💧",
-                style = MaterialTheme.typography.headlineLarge
+androidx.compose.material3.Icon(
+                androidx.compose.ui.res.painterResource(com.healthindia360.app.R.drawable.ic_nav_water),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(40.dp)
             )
             Text(
                 "No water logged yet today",

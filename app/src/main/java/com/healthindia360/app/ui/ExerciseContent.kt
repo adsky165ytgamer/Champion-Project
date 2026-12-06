@@ -447,7 +447,7 @@ private fun HydrationPointEditor(
                 )
                 Spacer(Modifier.width(12.dp))
                 IconButton(onClick = onRemove, modifier = Modifier.size(36.dp)) {
-                    Text("✕", style = MaterialTheme.typography.bodyMedium)
+                    Text("×", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.error)
                 }
             }
 

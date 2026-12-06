@@ -287,7 +287,12 @@ fun StepEmptyState(modifier: Modifier = Modifier) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text("👣", style = MaterialTheme.typography.headlineLarge)
+            androidx.compose.material3.Icon(
+                androidx.compose.ui.res.painterResource(com.healthindia360.app.R.drawable.ic_nav_steps),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(40.dp)
+            )
             Text(
                 "No steps logged yet today",
                 style = MaterialTheme.typography.titleMedium,

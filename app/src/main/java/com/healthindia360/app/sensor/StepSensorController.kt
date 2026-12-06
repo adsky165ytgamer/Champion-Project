@@ -9,6 +9,7 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Build
 import androidx.core.content.ContextCompat
+import java.time.LocalTime
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -24,7 +25,9 @@ import kotlinx.coroutines.flow.asStateFlow
  */
 class StepSensorController(
     private val context: Context,
-    private val onSteps: (Int) -> Unit
+    private val onSteps: (Int) -> Unit,
+    /** Typical (bedtime, wake-up) in minutes of day, from the sleep tracker; null if unknown. */
+    private val quietWindow: () -> Pair<Int, Int>? = { null }
 ) : SensorEventListener {
 
     enum class Status {
@@ -65,7 +68,10 @@ class StepSensorController(
             _status.value = Status.PERMISSION_DENIED
             return
         }
-        sensorManager?.registerListener(this, stepSensor, SensorManager.SENSOR_DELAY_NORMAL)
+        // During the user's usual sleep hours let the hardware FIFO batch step events for up
+        // to 10 minutes instead of waking the CPU for each one (saves battery overnight).
+        val maxLatencyUs = if (isQuietNow()) QUIET_LATENCY_US else 0
+        sensorManager?.registerListener(this, stepSensor, SensorManager.SENSOR_DELAY_NORMAL, maxLatencyUs)
         baseline = -1f
         running = true
         _status.value = Status.ACTIVE_UNVERIFIED
@@ -97,5 +103,15 @@ class StepSensorController(
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
         // No-op.
+    }
+
+    private fun isQuietNow(): Boolean {
+        val (bed, wake) = quietWindow() ?: return false
+        val now = LocalTime.now().let { it.hour * 60 + it.minute }
+        return if (bed > wake) now >= bed || now < wake else now in bed until wake
+    }
+
+    private companion object {
+        const val QUIET_LATENCY_US = 10 * 60 * 1_000_000
     }
 }
