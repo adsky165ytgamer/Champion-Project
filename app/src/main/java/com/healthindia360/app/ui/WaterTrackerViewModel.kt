@@ -8,6 +8,7 @@ import com.healthindia360.app.data.DailySummary
 import com.healthindia360.app.data.Repository
 import com.healthindia360.app.data.TimeUtil
 import com.healthindia360.app.data.WaterEntry
+import com.healthindia360.app.python.InsightsBridge
 import com.healthindia360.app.python.PythonBridge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -92,6 +93,7 @@ class WaterTrackerViewModel(app: Application) : AndroidViewModel(app) {
                     ?: WaterEntry(id, time, amountMl, date, WaterEntry.EntryType.ONE_OFF, true, null)
                 repo.addEntry(entry)
                 ViewCache.clear()
+                InsightsBridge.clearPythonCache()
             }
             refresh()
         }
@@ -109,6 +111,7 @@ class WaterTrackerViewModel(app: Application) : AndroidViewModel(app) {
                 if (slots.isNotEmpty()) {
                     repo.addEntries(slots)
                     ViewCache.clear()
+                    InsightsBridge.clearPythonCache()
                 }
             }
             refresh()
@@ -155,6 +158,7 @@ class WaterTrackerViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.IO) {
                 repo.removeEntry(id)
                 ViewCache.clear()
+                InsightsBridge.clearPythonCache()
             }
             refresh()
         }
@@ -165,6 +169,7 @@ class WaterTrackerViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.IO) {
                 repo.removeSchedule(scheduleId)
                 ViewCache.clear()
+                InsightsBridge.clearPythonCache()
             }
             refresh()
         }
@@ -175,6 +180,7 @@ class WaterTrackerViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.IO) {
                 repo.toggleDrunk(id)
                 ViewCache.clear()
+                InsightsBridge.clearPythonCache()
             }
             refresh()
         }
@@ -182,7 +188,11 @@ class WaterTrackerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setGoal(ml: Int) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { repo.setGoalMl(ml) }
+            withContext(Dispatchers.IO) {
+                repo.setGoalMl(ml)
+                ViewCache.clear()
+                InsightsBridge.clearPythonCache()
+            }
             refresh()
         }
     }

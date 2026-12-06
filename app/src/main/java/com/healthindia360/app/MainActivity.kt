@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -23,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.*
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
+import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -30,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
@@ -46,6 +49,8 @@ import com.healthindia360.app.data.TimeUtil
 import com.healthindia360.app.data.WalkType
 import com.healthindia360.app.sensor.StepSensorController
 import com.healthindia360.app.ui.ExerciseViewModel
+import com.healthindia360.app.ui.InsightsContent
+import com.healthindia360.app.ui.InsightsViewModel
 import com.healthindia360.app.ui.SleepContent
 import com.healthindia360.app.ui.SleepViewModel
 import com.healthindia360.app.ui.StepsViewModel
@@ -62,6 +67,7 @@ import com.healthindia360.app.ui.components.StepRow
 import com.healthindia360.app.ui.components.StridePresetSelector
 import com.healthindia360.app.ui.components.WalkTypeSelector
 import com.healthindia360.app.ui.theme.HealthIndia360Theme
+import com.projectdown.stack.adaptive.AdaptiveUiSpec
 import com.projectdown.stack.adaptive.DownAdaptiveRoot
 
 class MainActivity : ComponentActivity() {
@@ -69,6 +75,7 @@ class MainActivity : ComponentActivity() {
     private val stepsViewModel: StepsViewModel by viewModels()
     private val exerciseViewModel: ExerciseViewModel by viewModels()
     private val sleepViewModel: SleepViewModel by viewModels()
+    private val insightsViewModel: InsightsViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Install the splash screen BEFORE super.onCreate() so the system keeps
@@ -82,13 +89,15 @@ class MainActivity : ComponentActivity() {
             DownAdaptiveRoot(
                 widthSizeClass = windowSizeClass.widthSizeClass,
                 optimizer = (application as HealthIndia360App).downOptimizer
-            ) {
+            ) { adaptiveSpec ->
                 HealthIndia360Theme {
                     HealthIndia360Root(
+                        adaptiveSpec = adaptiveSpec,
                         waterViewModel = waterViewModel,
                         stepsViewModel = stepsViewModel,
                         exerciseViewModel = exerciseViewModel,
-                        sleepViewModel = sleepViewModel
+                        sleepViewModel = sleepViewModel,
+                        insightsViewModel = insightsViewModel
                     )
                 }
             }
@@ -103,22 +112,45 @@ class MainActivity : ComponentActivity() {
         stepsViewModel.refresh()
         exerciseViewModel.refresh()
         sleepViewModel.refresh()
+        insightsViewModel.refresh()
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HealthIndia360Root(
+    adaptiveSpec: AdaptiveUiSpec,
     waterViewModel: WaterTrackerViewModel,
     stepsViewModel: StepsViewModel,
     exerciseViewModel: ExerciseViewModel,
-    sleepViewModel: SleepViewModel
+    sleepViewModel: SleepViewModel,
+    insightsViewModel: InsightsViewModel
 ) {
     var tab by rememberSaveable { mutableStateOf(0) }
     val waterState by waterViewModel.state.collectAsStateWithLifecycle()
     val stepsState by stepsViewModel.state.collectAsStateWithLifecycle()
 
+    BackHandler(enabled = tab != 0) {
+        tab = 0
+    }
+
+    LaunchedEffect(tab) {
+        if (tab == 4) {
+            insightsViewModel.refresh()
+        }
+    }
+
+    val navItems = listOf(
+        "Water" to R.drawable.ic_nav_water,
+        "Steps" to R.drawable.ic_nav_steps,
+        "Exercise" to R.drawable.ic_nav_exercise,
+        "Sleep" to R.drawable.ic_nav_sleep,
+        "Insights" to R.drawable.ic_nav_insights
+    )
+    val useRail = adaptiveSpec.widthSizeClass != WindowWidthSizeClass.Compact
+
     Scaffold(
+        contentWindowInsets = ScaffoldDefaults.contentWindowInsets.union(WindowInsets.navigationBars),
         topBar = {
             TopAppBar(
                 title = {
@@ -127,9 +159,12 @@ private fun HealthIndia360Root(
                             0 -> "HealthIndia360 · Water"
                             1 -> "HealthIndia360 · Steps"
                             2 -> "HealthIndia360 · Exercise"
-                            else -> "HealthIndia360 · Sleep"
+                            3 -> "HealthIndia360 · Sleep"
+                            else -> "HealthIndia360 · Insights"
                         },
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -139,38 +174,57 @@ private fun HealthIndia360Root(
             )
         },
         bottomBar = {
-            // NavigationBar pads itself for the system navigation bar (gesture or 3-button),
-            // so the tabs are never hidden behind it.
-            NavigationBar {
-                val items = listOf(
-                    "Water" to R.drawable.ic_nav_water,
-                    "Steps" to R.drawable.ic_nav_steps,
-                    "Exercise" to R.drawable.ic_nav_exercise,
-                    "Sleep" to R.drawable.ic_nav_sleep
-                )
-                items.forEachIndexed { index, (label, icon) ->
-                    NavigationBarItem(
-                        selected = tab == index,
-                        onClick = { tab = index },
-                        icon = { Icon(painterResource(icon), contentDescription = null) },
-                        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                    )
+            if (!useRail) {
+                NavigationBar(
+                    windowInsets = WindowInsets.navigationBars
+                ) {
+                    navItems.forEachIndexed { index, (label, icon) ->
+                        NavigationBarItem(
+                            selected = tab == index,
+                            onClick = { tab = index },
+                            icon = { Icon(painterResource(icon), contentDescription = label) },
+                            label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            modifier = Modifier.testTag("nav_tab_${label.lowercase()}")
+                        )
+                    }
                 }
             }
         }
     ) { padding ->
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
                 .consumeWindowInsets(padding)
                 .imePadding()
         ) {
-            when (tab) {
-                0 -> WaterScreenContent(waterViewModel, waterState)
-                1 -> StepsScreenContent(stepsViewModel, stepsState)
-                2 -> ExerciseContent(exerciseViewModel)
-                else -> SleepContent(sleepViewModel)
+            if (useRail) {
+                NavigationRail(
+                    modifier = Modifier.fillMaxHeight()
+                ) {
+                    navItems.forEachIndexed { index, (label, icon) ->
+                        NavigationRailItem(
+                            selected = tab == index,
+                            onClick = { tab = index },
+                            icon = { Icon(painterResource(icon), contentDescription = label) },
+                            label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            modifier = Modifier.testTag("nav_rail_${label.lowercase()}")
+                        )
+                    }
+                }
+            }
+            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                when (tab) {
+                    0 -> WaterScreenContent(waterViewModel, waterState)
+                    1 -> StepsScreenContent(stepsViewModel, stepsState)
+                    2 -> ExerciseContent(exerciseViewModel)
+                    3 -> SleepContent(sleepViewModel)
+                    else -> InsightsContent(
+                        vm = insightsViewModel,
+                        adaptiveSpec = adaptiveSpec,
+                        onNavigateToTab = { target -> tab = target.coerceIn(0, 4) }
+                    )
+                }
             }
         }
     }

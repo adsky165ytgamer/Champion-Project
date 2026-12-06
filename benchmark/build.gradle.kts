@@ -5,11 +5,11 @@ plugins {
 
 android {
     namespace = "com.projectdown.stack.benchmark"
-    compileSdk = 37
+    compileSdk = 36
     targetProjectPath = ":app"
 
     defaultConfig {
-        minSdk = 30
+        minSdk = 26
         targetSdk = 35
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

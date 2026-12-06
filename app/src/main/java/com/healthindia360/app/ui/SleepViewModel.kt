@@ -10,6 +10,7 @@ import com.healthindia360.app.data.SleepEntry
 import com.healthindia360.app.data.SleepMath
 import com.healthindia360.app.data.SleepRepository
 import com.healthindia360.app.data.TimeUtil
+import com.healthindia360.app.python.InsightsBridge
 import com.healthindia360.app.python.SleepBridge
 import com.healthindia360.app.reminder.SleepReminders
 import kotlinx.coroutines.Dispatchers
@@ -163,5 +164,6 @@ class SleepViewModel(app: Application) : AndroidViewModel(app) {
     private fun invalidateCaches() {
         ViewCache.clear()
         SleepBridge.clearPythonCache()
+        InsightsBridge.clearPythonCache()
     }
 }

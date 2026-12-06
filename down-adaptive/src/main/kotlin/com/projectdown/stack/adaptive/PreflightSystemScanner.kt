@@ -70,7 +70,11 @@ class PreflightSystemScanner(
             memoryClassMb = am.memoryClass,
             totalRamMb = memInfo.totalMem / (1024L * 1024L),
             cpuCores = Runtime.getRuntime().availableProcessors(),
-            thermalStatus = power?.currentThermalStatus ?: PowerManager.THERMAL_STATUS_NONE,
+            thermalStatus = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                power?.currentThermalStatus ?: PowerManager.THERMAL_STATUS_NONE
+            } else {
+                PowerManager.THERMAL_STATUS_NONE
+            },
             animatorDurationScale = animScale,
             supportedAbis = abis,
             is64BitUserSpace = is64Bit

@@ -5,10 +5,10 @@ plugins {
 
 android {
     namespace = "com.projectdown.stack.optimizer"
-    compileSdk = 37
+    compileSdk = 36
 
     defaultConfig {
-        minSdk = 30
+        minSdk = 26
         consumerProguardFiles("consumer-rules.pro")
     }
 

@@ -30,8 +30,8 @@
             android:exported="false"
             tools:node="merge">
             <meta-data
-                android:name="androidx.startup.extra.INITIALIZER_CLASS"
-                android:value="com.healthindia360.app.PythonInitializer" />
+                android:name="com.healthindia360.app.PythonInitializer"
+                android:value="androidx.startup" />
             <meta-data
                 android:name="com.projectdown.stack.core.DownStackInitializer"
                 android:value="androidx.startup" />
@@ -49,7 +49,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:theme="@style/Theme.HealthIndia360">
+            android:theme="@style/Theme.HealthIndia360.Splash">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

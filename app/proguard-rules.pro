@@ -23,6 +23,11 @@
 -keep class com.chaquo.python.** { *; }
 -keep class com.healthindia360.app.python.** { *; }
 
+# ML Kit GenAI Prompt API + Project Down Stack runtime/optimizer bridges.
+-keep class com.google.mlkit.genai.** { *; }
+-dontwarn com.google.mlkit.genai.**
+-keep class com.projectdown.stack.** { *; }
+
 # The sandbox API 37 platform package omits this API-23 framework stub even
 # though AndroidX references it behind an API-level guard. The class exists on
 # supported devices; suppress only this missing compile-stub warning.

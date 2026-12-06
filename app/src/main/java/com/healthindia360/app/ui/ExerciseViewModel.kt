@@ -14,6 +14,7 @@ import com.healthindia360.app.data.Intensity
 import com.healthindia360.app.data.TimeUtil
 import com.healthindia360.app.data.HydrationPoint
 import com.healthindia360.app.python.ExerciseBridge
+import com.healthindia360.app.python.InsightsBridge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -92,6 +93,7 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
                 ) ?: ExerciseEntry(id, exerciseType, minutes, date, time, distanceM, intensity, focus, notes, customName)
                 repo.addEntry(entry)
                 ViewCache.clear()
+                InsightsBridge.clearPythonCache()
             }
             refresh()
         }
@@ -114,6 +116,7 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
                 )
                 repo.addEntry(entry)
                 ViewCache.clear()
+                InsightsBridge.clearPythonCache()
             }
             refresh()
         }
@@ -137,6 +140,7 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
                 ) ?: ExerciseRoutine(id, name.trim(), exerciseType, targetMinutes, targetDistanceM, customName, hydrationPoints, date)
                 repo.addRoutine(routine)
                 ViewCache.clear()
+                InsightsBridge.clearPythonCache()
             }
             refresh()
         }
@@ -147,6 +151,7 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.IO) {
                 repo.removeEntry(id)
                 ViewCache.clear()
+                InsightsBridge.clearPythonCache()
             }
             refresh()
         }
@@ -157,6 +162,7 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.IO) {
                 repo.removeRoutine(id)
                 ViewCache.clear()
+                InsightsBridge.clearPythonCache()
             }
             refresh()
         }
@@ -167,6 +173,7 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.IO) {
                 repo.resetToday()
                 ViewCache.clear()
+                InsightsBridge.clearPythonCache()
             }
             refresh()
         }

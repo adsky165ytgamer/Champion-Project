@@ -36,6 +36,13 @@ object ViewCache {
         return value
     }
 
+    /** Return a cached value if present, or null without inserting into LruCache. */
+    @Synchronized
+    fun <T> getOrNull(key: String): T? {
+        @Suppress("UNCHECKED_CAST")
+        return cache.get(key) as? T
+    }
+
     /** Remove a single key. */
     @Synchronized
     fun remove(key: String) {

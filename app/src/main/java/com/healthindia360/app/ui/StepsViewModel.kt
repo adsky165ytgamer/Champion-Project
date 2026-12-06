@@ -12,6 +12,7 @@ import com.healthindia360.app.data.TimeUtil
 import com.healthindia360.app.data.StridePreset
 import com.healthindia360.app.data.StepsRepository
 import com.healthindia360.app.data.WalkType
+import com.healthindia360.app.python.InsightsBridge
 import com.healthindia360.app.python.StepsBridge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -94,6 +95,7 @@ class StepsViewModel(app: Application) : AndroidViewModel(app) {
                     ?: StepEntry(id, steps, date, walkType, time, type)
                 repo.addEntry(entry)
                 ViewCache.clear()
+                InsightsBridge.clearPythonCache()
             }
             refresh()
         }
@@ -104,6 +106,7 @@ class StepsViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.IO) {
                 repo.removeEntry(id)
                 ViewCache.clear()
+                InsightsBridge.clearPythonCache()
             }
             refresh()
         }
@@ -114,6 +117,7 @@ class StepsViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.IO) {
                 repo.resetToday()
                 ViewCache.clear()
+                InsightsBridge.clearPythonCache()
             }
             refresh()
         }
@@ -124,6 +128,8 @@ class StepsViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.IO) {
                 val cfg = StepsBridge.setStride(meters) ?: StrideConfig(StridePreset.CUSTOM.key, meters)
                 repo.setStride(cfg)
+                ViewCache.clear()
+                InsightsBridge.clearPythonCache()
             }
             refresh()
         }
@@ -131,7 +137,11 @@ class StepsViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setGoal(steps: Int) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { repo.setGoal(steps) }
+            withContext(Dispatchers.IO) {
+                repo.setGoal(steps)
+                ViewCache.clear()
+                InsightsBridge.clearPythonCache()
+            }
             refresh()
         }
     }

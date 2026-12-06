@@ -7,10 +7,10 @@ plugins {
 
 android {
     namespace = "com.projectdown.stack.core"
-    compileSdk = 37
+    compileSdk = 36
 
     defaultConfig {
-        minSdk = 30
+        minSdk = 26
         consumerProguardFiles("consumer-rules.pro")
     }
 

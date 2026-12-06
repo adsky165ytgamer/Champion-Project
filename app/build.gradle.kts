@@ -7,7 +7,7 @@ plugins {
 
 val configuredTargetSdk = (findProperty("down.targetSdk")?.toString()?.toIntOrNull() ?: 35)
     .also { require(it in 30..37) { "down.targetSdk must be between 30 and 37" } }
-val configuredAbiMode = findProperty("down.abi")?.toString() ?: "64bit"
+val configuredAbiMode = findProperty("down.abi")?.toString() ?: "universal"
 val resolvedAbiFilters = when (configuredAbiMode) {
     "64bit" -> listOf("arm64-v8a", "x86_64")
     "32bit" -> listOf("armeabi-v7a", "x86")
@@ -17,11 +17,11 @@ val resolvedAbiFilters = when (configuredAbiMode) {
 
 android {
     namespace = "com.healthindia360.app"
-    compileSdk = 37
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.healthindia360.app"
-        minSdk = 30
+        minSdk = 26
         targetSdk = configuredTargetSdk
         versionCode = 1
         versionName = "1.0"
@@ -34,6 +34,12 @@ android {
 
     // Permanent keystore for signing every APK with a stable certificate.
     signingConfigs {
+        create("debugConfig") {
+            storeFile = file("${rootDir}/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         create("healthindia360") {
             storeFile = file("keystore/healthindia360.jks")
             storePassword = "healthindia360"
@@ -44,8 +50,7 @@ android {
 
     buildTypes {
         debug {
-            // Sign debug APKs with the same permanent keystore for consistency.
-            signingConfig = signingConfigs.getByName("healthindia360")
+            signingConfig = signingConfigs.getByName("debugConfig")
         }
         release {
             isMinifyEnabled = true
@@ -126,6 +131,9 @@ dependencies {
 
     // Jetpack App Startup: consolidated, lazy ContentProvider initialisation.
     implementation("androidx.startup:startup-runtime:1.1.1")
+
+    // On-device GenAI Prompt API (AICore / Gemini Nano) with safe local fallback.
+    implementation("com.google.mlkit:genai-prompt:1.0.0-beta4")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
