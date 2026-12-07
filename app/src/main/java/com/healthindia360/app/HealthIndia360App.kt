@@ -4,8 +4,6 @@ import android.app.Application
 import android.content.ComponentCallbacks2
 import com.projectdown.stack.adaptive.DeviceProfileEngine
 import com.projectdown.stack.adaptive.PreflightSystemScanner
-import com.projectdown.stack.ai.DownAiPipeline
-import com.projectdown.stack.ai.DownSharedAiPool
 import com.projectdown.stack.optimizer.DownOptimizer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,24 +18,16 @@ import kotlinx.coroutines.launch
  * App Startup, which launches it on a background coroutine so the process reaches
  * its first Compose frame (and the splash screen handoff) as fast as possible.
  *
- * [downAiPool] and [downAiPipeline] are also lightweight holders: no `.task` model
- * or JNI engine is loaded until an explicit inference call passes disk/RAM/thermal gates.
+ * The optional AI pool is owned lazily by the Insights provider. No `.task` model
+ * or MediaPipe/JNI engine is touched during application startup.
  */
 class HealthIndia360App : Application() {
     lateinit var downOptimizer: DownOptimizer
         private set
 
-    lateinit var downAiPool: DownSharedAiPool
-        private set
-
-    lateinit var downAiPipeline: DownAiPipeline
-        private set
-
     override fun onCreate() {
         super.onCreate()
         downOptimizer = DownOptimizer(this)
-        downAiPool = DownSharedAiPool(this, downOptimizer)
-        downAiPipeline = DownAiPipeline(downAiPool)
 
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
             runCatching {

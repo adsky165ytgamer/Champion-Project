@@ -1,6 +1,7 @@
 package com.healthindia360.app.ui
 
 import android.app.Application
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.healthindia360.app.HealthIndia360App
@@ -21,6 +22,7 @@ import com.healthindia360.app.data.TimeUtil
 import com.healthindia360.app.python.DeterministicInsightsEngine
 import com.healthindia360.app.python.InsightsBridge
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -103,6 +105,28 @@ class InsightsViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun loadInsights() {
+        try {
+            loadInsightsSafely()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            // Insights must never take down the process because a persisted tracker
+            // record, Python bridge, or optional AI runtime is unavailable. Keep the
+            // screen useful with a deterministic local report instead.
+            Log.e(TAG, "Insights refresh failed; using local fallback", error)
+            val fallback = InsightsUiState.emptySnapshot()
+            _state.update {
+                it.copy(
+                    report = DeterministicInsightsEngine.compute(fallback),
+                    snapshot = fallback,
+                    sevenDayBalance = emptyList(),
+                    isRefreshing = false
+                )
+            }
+        }
+    }
+
+    private suspend fun loadInsightsSafely() {
         _state.update { it.copy(isRefreshing = true) }
 
         val (snapshot, sevenDay) = withContext(Dispatchers.IO) {
@@ -238,5 +262,9 @@ class InsightsViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         super.onCleared()
         InsightsBridge.close()
+    }
+
+    private companion object {
+        const val TAG = "InsightsViewModel"
     }
 }
