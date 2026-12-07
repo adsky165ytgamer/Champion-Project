@@ -21,7 +21,7 @@ android {
 
     defaultConfig {
         applicationId = "com.healthindia360.app"
-        minSdk = 26
+        minSdk = 30
         targetSdk = configuredTargetSdk
         versionCode = 1
         versionName = "1.0"
