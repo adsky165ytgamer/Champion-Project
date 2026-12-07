@@ -1,7 +1,3 @@
 -keep class com.projectdown.stack.ai.DownAiModelSpec { *; }
 -keep class com.projectdown.stack.ai.DownSharedAiPool { *; }
--keep class com.projectdown.stack.ai.DownAiPipeline { *; }
--keep class com.projectdown.stack.ai.DownAiPreflight { *; }
 -keep class com.google.mediapipe.tasks.genai.** { *; }
--keep class com.google.mediapipe.framework.** { *; }
--dontwarn com.google.mediapipe.**

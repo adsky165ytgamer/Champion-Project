@@ -46,29 +46,24 @@ internal class MediaPipeManagedModel(
             .build()
 
         val session = LlmInferenceSession.createFromOptions(llmInference, sessionOptions)
-        try {
-            session.addQueryChunk(prompt)
+        session.addQueryChunk(prompt)
 
-            val listener = ProgressListener<String> { partialResult, done ->
-                if (partialResult.isNotEmpty()) {
-                    trySend(partialResult)
-                }
-                if (done) {
-                    close()
-                }
+        val listener = ProgressListener<String> { partialResult, done ->
+            if (partialResult.isNotEmpty()) {
+                trySend(partialResult)
             }
-
-            val future = session.generateResponseAsync(listener)
-            future.addListener(
-                {
-                    runCatching { future.get() }.onFailure { err -> close(err) }
-                },
-                callbackExecutor
-            )
-        } catch (t: Throwable) {
-            runCatching { session.close() }
-            close(t)
+            if (done) {
+                close()
+            }
         }
+
+        val future = session.generateResponseAsync(listener)
+        future.addListener(
+            {
+                runCatching { future.get() }.onFailure { err -> close(err) }
+            },
+            Executors.newSingleThreadExecutor()
+        )
 
         awaitClose {
             runCatching { session.cancelGenerateResponseAsync() }
@@ -81,15 +76,13 @@ internal class MediaPipeManagedModel(
     }
 
     companion object {
-        private val callbackExecutor = Executors.newCachedThreadPool()
-
         fun load(
             context: Context,
             spec: DownAiModelSpec,
             mode: LiteRtAcceleratorMode
         ): Result<ManagedAiModel> = runCatching {
             val file = File(spec.modelPath)
-            if (!file.exists() || !file.isFile || file.length() <= 0L) {
+            if (!file.exists()) {
                 throw FileNotFoundException("Model file not found on disk: ${spec.modelPath}")
             }
             val backend = when (mode) {

@@ -11,7 +11,6 @@ import com.healthindia360.app.data.ExerciseDefaults
 import com.healthindia360.app.data.ExerciseEntry
 import com.healthindia360.app.data.ExerciseRepository
 import com.healthindia360.app.data.ExerciseType
-import com.healthindia360.app.data.InsightSource
 import com.healthindia360.app.data.InsightsReport
 import com.healthindia360.app.data.Repository
 import com.healthindia360.app.data.SleepDefaults
@@ -66,8 +65,8 @@ data class InsightsUiState(
  *
  * Aggregates all 4 local repositories on [Dispatchers.IO], emits an immediate
  * deterministic baseline (launch 1 ready with zero learning wait), caches
- * derived results in [ViewCache], and runs optional `:down-ai` / gated AICore
- * refinement only when explicitly triggered (never eagerly on startup/onResume).
+ * derived results in [ViewCache], and opportunistically refines copy via
+ * on-device ML Kit GenAI Prompt API when Project Down Stack gates permit.
  */
 class InsightsViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -82,7 +81,7 @@ class InsightsViewModel(app: Application) : AndroidViewModel(app) {
     private var refreshJob: Job? = null
 
     init {
-        refresh(allowAiRefinement = false)
+        refresh()
     }
 
     fun forceRefresh() {
@@ -92,18 +91,18 @@ class InsightsViewModel(app: Application) : AndroidViewModel(app) {
                 ViewCache.clear()
                 InsightsBridge.clearPythonCache()
             }
-            loadInsights(allowAiRefinement = true)
+            loadInsights()
         }
     }
 
-    fun refresh(allowAiRefinement: Boolean = false) {
+    fun refresh() {
         refreshJob?.cancel()
         refreshJob = viewModelScope.launch {
-            loadInsights(allowAiRefinement = allowAiRefinement)
+            loadInsights()
         }
     }
 
-    private suspend fun loadInsights(allowAiRefinement: Boolean) {
+    private suspend fun loadInsights() {
         _state.update { it.copy(isRefreshing = true) }
 
         val (snapshot, sevenDay) = withContext(Dispatchers.IO) {
@@ -115,7 +114,7 @@ class InsightsViewModel(app: Application) : AndroidViewModel(app) {
             ViewCache.getOrNull<InsightsReport>(cacheKey)
         }
 
-        if (cachedReport != null && (!allowAiRefinement || cachedReport.source == InsightSource.ON_DEVICE_AI)) {
+        if (cachedReport != null) {
             _state.update {
                 it.copy(
                     report = cachedReport,
@@ -127,36 +126,22 @@ class InsightsViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
 
-        // Immediate deterministic baseline off-main so UI never waits for runtime AI
-        val baseReport = cachedReport ?: withContext(Dispatchers.IO) {
-            InsightsBridge.computeBaseReport(snapshot).also { computed ->
-                ViewCache.getOrCompute(cacheKey) { computed }
-            }
+        // Immediate deterministic baseline off-main so UI never waits for AICore
+        val baseReport = withContext(Dispatchers.IO) {
+            InsightsBridge.computeBaseReport(snapshot)
         }
         _state.update {
             it.copy(
                 report = baseReport,
                 snapshot = snapshot,
-                sevenDayBalance = sevenDay,
-                isRefreshing = allowAiRefinement
+                sevenDayBalance = sevenDay
             )
         }
 
-        if (!allowAiRefinement) {
-            return
-        }
-
         val app = getApplication<Application>()
-        val healthApp = app as? HealthIndia360App
+        val optimizer = (app as? HealthIndia360App)?.downOptimizer
         val finalReport = withContext(Dispatchers.IO) {
-            InsightsBridge.generateInsights(
-                context = app,
-                snapshot = snapshot,
-                optimizer = healthApp?.downOptimizer,
-                aiPipeline = healthApp?.downAiPipeline,
-                aiPool = healthApp?.downAiPool,
-                allowAiRefinement = true
-            ).also { result ->
+            InsightsBridge.generateInsights(app, snapshot, optimizer).also { result ->
                 ViewCache.remove(cacheKey)
                 ViewCache.getOrCompute(cacheKey) { result }
             }
@@ -252,7 +237,6 @@ class InsightsViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         super.onCleared()
-        val healthApp = getApplication<Application>() as? HealthIndia360App
-        InsightsBridge.close(healthApp?.downAiPool)
+        InsightsBridge.close()
     }
 }

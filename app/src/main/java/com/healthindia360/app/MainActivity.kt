@@ -108,17 +108,11 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         // "Today" can change while the app sits in the background (midnight
         // rollover), so re-derive every screen's data whenever the app returns.
-        // Keep allowAiRefinement = false here so onResume never triggers AICore/LLM eagerly.
         waterViewModel.refresh()
         stepsViewModel.refresh()
         exerciseViewModel.refresh()
         sleepViewModel.refresh()
-        insightsViewModel.refresh(allowAiRefinement = false)
-    }
-
-    override fun onTrimMemory(level: Int) {
-        super.onTrimMemory(level)
-        (application as? HealthIndia360App)?.downOptimizer?.pressureMonitor?.reportMemoryTrim(level)
+        insightsViewModel.refresh()
     }
 }
 
@@ -142,7 +136,7 @@ private fun HealthIndia360Root(
 
     LaunchedEffect(tab) {
         if (tab == 4) {
-            insightsViewModel.refresh(allowAiRefinement = true)
+            insightsViewModel.refresh()
         }
     }
 

@@ -5,9 +5,9 @@ import android.os.PowerManager
 import com.projectdown.stack.adaptive.HardwareTelemetry
 import com.projectdown.stack.adaptive.PreflightReport
 import com.projectdown.stack.adaptive.SystemFeaturesReport
-import com.projectdown.stack.core.PlayServicesStatus
 import com.projectdown.stack.optimizer.DownOptimizer
 import com.projectdown.stack.optimizer.LiteRtAcceleratorMode
+import com.projectdown.stack.core.PlayServicesStatus
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList

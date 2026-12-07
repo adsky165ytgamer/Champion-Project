@@ -6,12 +6,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-enum class ResourcePressureLevel {
-    NORMAL,
-    MODERATE,
-    HIGH,
-    CRITICAL
-}
+enum class ResourcePressureLevel { NORMAL, MODERATE, HIGH, CRITICAL }
 
 data class ResourcePressureState(
     val level: ResourcePressureLevel = ResourcePressureLevel.NORMAL,
@@ -22,10 +17,7 @@ data class ResourcePressureState(
         get() = level == ResourcePressureLevel.HIGH || level == ResourcePressureLevel.CRITICAL
 }
 
-/**
- * Single shared memory and thermal pressure coordinator living in Part 2 (:down-optimizer).
- * Part 4 (:down-ai) subscribes to this instead of duplicating memory/thermal tracking.
- */
+/** Shared memory and thermal pressure state consumed by local AI providers. */
 class ResourcePressureMonitor {
     private val _state = MutableStateFlow(ResourcePressureState())
     val state: StateFlow<ResourcePressureState> = _state.asStateFlow()
@@ -54,14 +46,12 @@ class ResourcePressureMonitor {
         )
     }
 
-    fun resetToNormal() {
-        _state.value = ResourcePressureState()
-    }
+    fun resetToNormal() { _state.value = ResourcePressureState() }
 
-    private fun thermalToLevel(thermalStatus: Int): ResourcePressureLevel = when {
-        thermalStatus >= PowerManager.THERMAL_STATUS_CRITICAL -> ResourcePressureLevel.CRITICAL
-        thermalStatus >= PowerManager.THERMAL_STATUS_SEVERE -> ResourcePressureLevel.HIGH
-        thermalStatus >= PowerManager.THERMAL_STATUS_MODERATE -> ResourcePressureLevel.MODERATE
+    private fun thermalToLevel(status: Int): ResourcePressureLevel = when {
+        status >= PowerManager.THERMAL_STATUS_CRITICAL -> ResourcePressureLevel.CRITICAL
+        status >= PowerManager.THERMAL_STATUS_SEVERE -> ResourcePressureLevel.HIGH
+        status >= PowerManager.THERMAL_STATUS_MODERATE -> ResourcePressureLevel.MODERATE
         else -> ResourcePressureLevel.NORMAL
     }
 }

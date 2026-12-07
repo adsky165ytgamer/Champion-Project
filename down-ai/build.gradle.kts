@@ -5,10 +5,10 @@ plugins {
 
 android {
     namespace = "com.projectdown.stack.ai"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
-        minSdk = 26
+        minSdk = 30
         consumerProguardFiles("consumer-rules.pro")
     }
 
@@ -19,6 +19,7 @@ android {
 
     kotlinOptions {
         jvmTarget = "17"
+        freeCompilerArgs += "-Xskip-metadata-version-check"
     }
 
     testOptions {
