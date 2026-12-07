@@ -1,6 +1,7 @@
 package com.healthindia360.app.python
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.PowerManager
 import com.chaquo.python.Python
@@ -20,15 +21,25 @@ import com.healthindia360.app.data.TimeUtil
 import com.healthindia360.app.data.WellnessPillar
 import com.projectdown.stack.adaptive.DeviceProfileEngine
 import com.projectdown.stack.adaptive.DeviceTier
+import com.projectdown.stack.adaptive.DeviceTuningDecision
+import com.projectdown.stack.adaptive.PreflightReport
 import com.projectdown.stack.adaptive.PreflightSystemScanner
+import com.projectdown.stack.ai.AiCapability
+import com.projectdown.stack.ai.AiInferenceConfig
+import com.projectdown.stack.ai.AiSharingPolicy
+import com.projectdown.stack.ai.AiStreamEvent
+import com.projectdown.stack.ai.DownAiModelSpec
+import com.projectdown.stack.ai.DownAiPipeline
+import com.projectdown.stack.ai.DownAiPreflight
+import com.projectdown.stack.ai.DownSharedAiPool
 import com.projectdown.stack.core.DownPlatformServices
 import com.projectdown.stack.optimizer.DownOptimizer
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.util.Locale
 import kotlin.math.max
-import kotlin.math.min
 
 /**
  * Deterministic Kotlin engine mirroring `app/src/main/python/insights.py` 1:1.
@@ -269,14 +280,24 @@ object DeterministicInsightsEngine {
 }
 
 /**
- * Coordinates Python (`insights.py`), Project Down Stack runtime gating,
- * and on-device ML Kit GenAI Prompt refinement with guaranteed local fallback.
+ * Coordinates Python (`insights.py`), Project Down Stack (`:down-ai` MediaPipe LLM pool),
+ * and strictly-gated Android 14+ AICore Prompt fallback with guaranteed local deterministic output.
  */
 object InsightsBridge {
 
+    private const val APP_POOL_ID = "com.healthindia360.app.insights"
+    private const val AICORE_PACKAGE = "com.google.android.aicore"
+    private const val MODELS_DIR_NAME = "models"
     private const val AI_STATUS_TIMEOUT_MS = 1_500L
-    private const val AI_GENERATE_TIMEOUT_MS = 4_000L
+    private const val AI_GENERATE_TIMEOUT_MS = 4_500L
     private const val AI_BACKOFF_MS = 5 * 60_000L
+
+    private val preferredModelFiles = listOf(
+        "gemma3-1b-int4.task",
+        "gemma-3n-e2b.task",
+        "gemma-2b-it-gpu-int4.task",
+        "gemma-2b-it-cpu-int4.task"
+    )
 
     @Volatile
     private var aiClient: GenerativeModel? = null
@@ -307,8 +328,8 @@ object InsightsBridge {
     }.toString()
 
     /**
-     * Compute deterministic base report via Python (`insights.py` + `cache.py`),
-     * falling back to [DeterministicInsightsEngine] if Chaquopy is still booting.
+     * Compute deterministic base report via Python (`insights.py` + `cache.py`) if already
+     * started, falling back immediately to [DeterministicInsightsEngine] otherwise.
      */
     fun computeBaseReport(snapshot: DailyWellnessSnapshot): InsightsReport {
         val rawJson = snapshotToJson(snapshot)
@@ -325,43 +346,130 @@ object InsightsBridge {
     }
 
     /**
-     * Gate on-device AI behind Project Down Stack (`PreflightSystemScanner`, `DeviceProfileEngine`,
-     * `DownPlatformServices`, `DownOptimizer`) and thermal/power pressure, then optionally refine
-     * recommendation copy via ML Kit GenAI Prompt (`AICore` / Gemini Nano).
+     * Refine the deterministic baseline report on-device when [allowAiRefinement] is true
+     * and hardware/thermal/battery gates allow:
+     *  1. Prefer `:down-ai` ([DownAiPipeline]) when a local `.task` model file exists on disk.
+     *  2. Otherwise, check ML Kit GenAI Prompt ONLY on Android 14+ (API 34+) when
+     *     `com.google.android.aicore` is verified via [PackageManager].
+     *  3. Never block startup or crash: always fall back cleanly to [base].
      */
     suspend fun generateInsights(
         context: Context,
         snapshot: DailyWellnessSnapshot,
-        optimizer: DownOptimizer?
+        optimizer: DownOptimizer?,
+        aiPipeline: DownAiPipeline? = null,
+        aiPool: DownSharedAiPool? = null,
+        allowAiRefinement: Boolean = true
     ): InsightsReport {
         val base = computeBaseReport(snapshot)
-        if (!shouldAttemptOnDeviceAi(context, optimizer)) {
+        if (!allowAiRefinement) {
             return base
         }
 
-        val client = getOrCreateAiClient() ?: return base
+        val appContext = context.applicationContext
+        if (!passesPowerAndThermalGates(appContext, optimizer)) {
+            return base
+        }
+
+        val platformServices = DownPlatformServices(appContext)
+        val report = runCatching {
+            PreflightSystemScanner(appContext, platformServices).scan()
+        }.getOrNull() ?: return base
+
+        val decision = DeviceProfileEngine().classifyAndTune(report, optimizer)
+        optimizer?.pressureMonitor?.reportThermalStatus(report.telemetry.thermalStatus)
+
+        val promptText = buildPromptText(snapshot, base)
+
+        // 1. Primary on-device runtime: :down-ai MediaPipe shared pool (only when local .task exists)
+        if (aiPipeline != null && aiPool != null) {
+            val localModelSpec = findLocalTaskModelSpec(appContext)
+            if (localModelSpec != null) {
+                val downAiReport = tryDownAiRefinement(
+                    base = base,
+                    promptText = promptText,
+                    modelSpec = localModelSpec,
+                    report = report,
+                    decision = decision,
+                    aiPipeline = aiPipeline,
+                    aiPool = aiPool
+                )
+                if (downAiReport != null) {
+                    return downAiReport
+                }
+            }
+        }
+
+        // 2. Secondary fallback: AICore GenAI Prompt, strictly gated behind API 34+ & PackageManager check
+        if (isAiCoreEligible(appContext, report, decision)) {
+            val aiCoreReport = tryAiCoreRefinement(base, promptText)
+            if (aiCoreReport != null) {
+                return aiCoreReport
+            }
+        }
+
+        return base
+    }
+
+    private suspend fun tryDownAiRefinement(
+        base: InsightsReport,
+        promptText: String,
+        modelSpec: DownAiModelSpec,
+        report: PreflightReport,
+        decision: DeviceTuningDecision,
+        aiPipeline: DownAiPipeline,
+        aiPool: DownSharedAiPool
+    ): InsightsReport? {
+        val aiPreflight = DownAiPreflight().inspect(report, decision, aiPool)
+        if (!aiPreflight.isUniversalOnDeviceReady) return null
+
+        val totalRam = report.telemetry.totalRamMb
+        if (totalRam > 0L && totalRam < modelSpec.minDeviceRamMb) return null
+
+        val fullPrompt =
+            "You are a concise on-device wellness coach. Output valid JSON only, no markdown fences, no emojis, no medical claims.\n" +
+                promptText
+
+        val rawOutput = withTimeoutOrNull(AI_GENERATE_TIMEOUT_MS) {
+            runCatching {
+                val buffer = StringBuilder()
+                var rejected = false
+                aiPipeline.streamOnce(
+                    appId = APP_POOL_ID,
+                    capability = AiCapability.SUMMARIZATION,
+                    preferredSpec = modelSpec,
+                    preflight = report,
+                    prompt = fullPrompt,
+                    config = AiInferenceConfig(topK = 32, topP = 0.9f, temperature = 0.2f),
+                    sharingPolicy = AiSharingPolicy.SHARE_BY_CAPABILITY
+                ).collect { event ->
+                    when (event) {
+                        is AiStreamEvent.Token -> buffer.append(event.text)
+                        is AiStreamEvent.Rejected -> rejected = true
+                        is AiStreamEvent.Started,
+                        is AiStreamEvent.Completed -> Unit
+                    }
+                }
+                if (rejected) null else buffer.toString()
+            }.getOrNull()
+        } ?: return null
+
+        if (rawOutput.isBlank()) return null
+        val refined = applyAiRefinement(base, rawOutput)
+        return if (refined.source == InsightSource.ON_DEVICE_AI) refined else null
+    }
+
+    private suspend fun tryAiCoreRefinement(
+        base: InsightsReport,
+        promptText: String
+    ): InsightsReport? {
+        val client = getOrCreateAiClient() ?: return null
         val status = runCatching {
             withTimeoutOrNull(AI_STATUS_TIMEOUT_MS) { client.checkStatus() }
         }.getOrNull()
 
         if (status != FeatureStatus.AVAILABLE) {
-            return base
-        }
-
-        val promptText = buildString {
-            append("Wellness metrics today: ")
-            append("Water ${snapshot.waterTotalMl}/${snapshot.waterGoalMl}ml, ")
-            append("Steps ${snapshot.stepsTotal}/${snapshot.stepsGoal}, ")
-            append("Exercise ${snapshot.exerciseMinutes}/${snapshot.exerciseGoalMinutes}min, ")
-            append("Sleep ${snapshot.sleepRoundedHalfHours}/${snapshot.sleepGoalHours}hr ")
-            append("(7d avg ${snapshot.sleepSevenDayAvgHalfHours}hr, ${snapshot.sleepConsistencyLabel}). ")
-            append("Readiness=${base.readinessScore}/100 (${base.statusLabel}). ")
-            append("Top recs: ")
-            base.recommendations.forEach { rec ->
-                append("[${rec.id}: ${rec.title} - ${rec.guidance}] ")
-            }
-            append("Respond ONLY with compact JSON: {\"headline\":\"...\",\"tips\":[{\"id\":\"...\",\"guidance\":\"...\"}]}. ")
-            append("Keep headline under 95 chars and each guidance under 125 chars. Plain English, no emojis.")
+            return null
         }
 
         return try {
@@ -377,21 +485,23 @@ object InsightsBridge {
 
             val response = withTimeoutOrNull(AI_GENERATE_TIMEOUT_MS) {
                 client.generateContent(request)
-            } ?: return base
+            } ?: return null
 
             val raw = response.candidates.firstOrNull()?.text.orEmpty()
-            applyAiRefinement(base, raw)
+            val refined = applyAiRefinement(base, raw)
+            if (refined.source == InsightSource.ON_DEVICE_AI) refined else null
         } catch (_: GenAiException) {
             backoffUntilMs = System.currentTimeMillis() + AI_BACKOFF_MS
-            base
+            null
         } catch (_: Throwable) {
-            base
+            null
         }
     }
 
-    private fun shouldAttemptOnDeviceAi(context: Context, optimizer: DownOptimizer?): Boolean {
+    private fun passesPowerAndThermalGates(context: Context, optimizer: DownOptimizer?): Boolean {
         val now = System.currentTimeMillis()
         if (now < backoffUntilMs) return false
+        if (optimizer?.resourcePressure?.value?.shouldEvictIdleAssets == true) return false
 
         val power = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
         if (power?.isPowerSaveMode == true) return false
@@ -400,16 +510,72 @@ object InsightsBridge {
             val thermal = power?.currentThermalStatus ?: PowerManager.THERMAL_STATUS_NONE
             if (thermal >= PowerManager.THERMAL_STATUS_MODERATE) return false
         }
+        return true
+    }
 
-        val platformServices = DownPlatformServices(context.applicationContext)
-        if (!platformServices.checkPlayServices().isAvailable) return false
+    private fun isAiCoreEligible(
+        context: Context,
+        report: PreflightReport,
+        decision: DeviceTuningDecision
+    ): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return false
+        if (decision.tier == DeviceTier.LOW) return false
+        if (!report.playServices.isAvailable) return false
+        return isPackageInstalled(context, AICORE_PACKAGE)
+    }
 
-        val report = runCatching {
-            PreflightSystemScanner(context.applicationContext, platformServices).scan()
-        }.getOrNull() ?: return false
+    private fun isPackageInstalled(context: Context, packageName: String): Boolean {
+        return runCatching {
+            val pm = context.packageManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(packageName, 0)
+            }
+            true
+        }.getOrDefault(false)
+    }
 
-        val decision = DeviceProfileEngine().classifyAndTune(report, optimizer)
-        return decision.tier != DeviceTier.LOW
+    /**
+     * Locate a pre-provisioned `.task` bundle in `filesDir/models/` without ever bundling
+     * multi-hundred-MB weights inside the APK/AAB.
+     */
+    fun findLocalTaskModelSpec(context: Context): DownAiModelSpec? {
+        val modelsDir = File(context.filesDir, MODELS_DIR_NAME)
+        if (!modelsDir.exists() || !modelsDir.isDirectory) return null
+
+        val preferred = preferredModelFiles
+            .map { File(modelsDir, it) }
+            .firstOrNull { it.exists() && it.isFile && it.length() > 0L }
+
+        val discovered = preferred ?: modelsDir.listFiles()
+            ?.firstOrNull { it.isFile && it.name.endsWith(".task", ignoreCase = true) && it.length() > 0L }
+            ?: return null
+
+        val modelId = discovered.nameWithoutExtension.ifBlank { "local-llm-task" }
+        return DownAiModelSpec(
+            modelId = modelId,
+            modelPath = discovered.absolutePath,
+            capabilities = setOf(AiCapability.TEXT_GENERATION, AiCapability.SUMMARIZATION),
+            minDeviceRamMb = 3072L
+        )
+    }
+
+    private fun buildPromptText(snapshot: DailyWellnessSnapshot, base: InsightsReport): String = buildString {
+        append("Wellness metrics today: ")
+        append("Water ${snapshot.waterTotalMl}/${snapshot.waterGoalMl}ml, ")
+        append("Steps ${snapshot.stepsTotal}/${snapshot.stepsGoal}, ")
+        append("Exercise ${snapshot.exerciseMinutes}/${snapshot.exerciseGoalMinutes}min, ")
+        append("Sleep ${snapshot.sleepRoundedHalfHours}/${snapshot.sleepGoalHours}hr ")
+        append("(7d avg ${snapshot.sleepSevenDayAvgHalfHours}hr, ${snapshot.sleepConsistencyLabel}). ")
+        append("Readiness=${base.readinessScore}/100 (${base.statusLabel}). ")
+        append("Top recs: ")
+        base.recommendations.forEach { rec ->
+            append("[${rec.id}: ${rec.title} - ${rec.guidance}] ")
+        }
+        append("Respond ONLY with compact JSON: {\"headline\":\"...\",\"tips\":[{\"id\":\"...\",\"guidance\":\"...\"}]}. ")
+        append("Keep headline under 95 chars and each guidance under 125 chars. Plain English, no emojis.")
     }
 
     @Synchronized
@@ -420,11 +586,12 @@ object InsightsBridge {
         }.getOrNull()
     }
 
-    /** Release on-device ML Kit client on lifecycle teardown (`ViewModel.onCleared`). */
+    /** Release optional ML Kit client and evict idle shared handles on lifecycle teardown. */
     @Synchronized
-    fun close() {
+    fun close(aiPool: DownSharedAiPool? = null) {
         runCatching { aiClient?.close() }
         aiClient = null
+        runCatching { aiPool?.evictUnused() }
     }
 
     fun clearPythonCache() {
@@ -462,6 +629,8 @@ object InsightsBridge {
                 val override = tipOverrides[rec.id]
                 if (override != null) rec.copy(guidance = override) else rec
             }
+            val anyChanged = aiHeadline.isNotBlank() || tipOverrides.isNotEmpty()
+            if (!anyChanged) return@runCatching base
             base.copy(
                 headline = if (aiHeadline.isNotBlank()) aiHeadline else base.headline,
                 recommendations = refinedRecs,

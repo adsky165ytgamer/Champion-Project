@@ -103,6 +103,7 @@ dependencies {
     implementation(project(":down-stack-core"))
     implementation(project(":down-optimizer"))
     implementation(project(":down-adaptive"))
+    implementation(project(":down-ai"))
 
     val composeBom = platform("androidx.compose:compose-bom:2024.09.00")
     implementation(composeBom)

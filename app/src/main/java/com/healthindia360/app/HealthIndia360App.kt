@@ -1,8 +1,11 @@
 package com.healthindia360.app
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import com.projectdown.stack.adaptive.DeviceProfileEngine
 import com.projectdown.stack.adaptive.PreflightSystemScanner
+import com.projectdown.stack.ai.DownAiPipeline
+import com.projectdown.stack.ai.DownSharedAiPool
 import com.projectdown.stack.optimizer.DownOptimizer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -17,22 +20,46 @@ import kotlinx.coroutines.launch
  * App Startup, which launches it on a background coroutine so the process reaches
  * its first Compose frame (and the splash screen handoff) as fast as possible.
  *
- * Python is not on the critical path: every bridge falls back to equivalent
- * Kotlin logic until the interpreter is ready, so the UI is fully functional
- * immediately and simply gains Python-computed values once it finishes loading.
+ * [downAiPool] and [downAiPipeline] are also lightweight holders: no `.task` model
+ * or JNI engine is loaded until an explicit inference call passes disk/RAM/thermal gates.
  */
 class HealthIndia360App : Application() {
     lateinit var downOptimizer: DownOptimizer
         private set
 
+    lateinit var downAiPool: DownSharedAiPool
+        private set
+
+    lateinit var downAiPipeline: DownAiPipeline
+        private set
+
     override fun onCreate() {
         super.onCreate()
         downOptimizer = DownOptimizer(this)
+        downAiPool = DownSharedAiPool(this, downOptimizer)
+        downAiPipeline = DownAiPipeline(downAiPool)
+
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
             runCatching {
                 val report = PreflightSystemScanner(applicationContext).scan()
                 DeviceProfileEngine().classifyAndTune(report, downOptimizer)
+                downOptimizer.pressureMonitor.reportThermalStatus(report.telemetry.thermalStatus)
             }
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (::downOptimizer.isInitialized) {
+            downOptimizer.pressureMonitor.reportMemoryTrim(level)
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        if (::downOptimizer.isInitialized) {
+            @Suppress("DEPRECATION")
+            downOptimizer.pressureMonitor.reportMemoryTrim(ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL)
         }
     }
 }
