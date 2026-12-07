@@ -18,8 +18,6 @@ class DownOptimizer(context: Context) {
     val config: StateFlow<OptimizationConfig> = _config.asStateFlow()
     val resourcePressure: StateFlow<ResourcePressureState> = pressureMonitor.state
 
-    val resourcePressure: StateFlow<ResourcePressureState> = pressureMonitor.state
-
     fun applyConfig(newConfig: OptimizationConfig) {
         _config.value = newConfig
     }

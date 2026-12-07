@@ -133,9 +133,6 @@ dependencies {
     // Jetpack App Startup: consolidated, lazy ContentProvider initialisation.
     implementation("androidx.startup:startup-runtime:1.1.1")
 
-    // On-device GenAI Prompt API (AICore / Gemini Nano) with safe local fallback.
-    implementation("com.google.mlkit:genai-prompt:1.0.0-beta4")
-
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
