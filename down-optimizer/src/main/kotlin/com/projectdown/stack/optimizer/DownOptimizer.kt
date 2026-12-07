@@ -16,6 +16,7 @@ class DownOptimizer(context: Context) {
 
     private val _config = MutableStateFlow(OptimizationConfig())
     val config: StateFlow<OptimizationConfig> = _config.asStateFlow()
+    val resourcePressure: StateFlow<ResourcePressureState> = pressureMonitor.state
 
     val resourcePressure: StateFlow<ResourcePressureState> = pressureMonitor.state
 
