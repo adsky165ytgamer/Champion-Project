@@ -82,8 +82,47 @@ class InsightsViewModel(app: Application) : AndroidViewModel(app) {
 
     private var refreshJob: Job? = null
 
+    private var localRefreshJob: Job? = null
+
+    /** True while the Insights sheet/tab is on screen. Set by the UI; AI work is only started when visible. */
+    @Volatile
+    private var tabActive = false
+
     init {
-        refresh()
+        // Hydrate deterministic score from local repositories immediately without touching ML Kit / AICore.
+        refreshLocal()
+    }
+
+    fun setTabActive(active: Boolean) {
+        tabActive = active
+    }
+
+    /** Called when the app returns to the foreground: always sync local repos, and run AI only if looking at Insights. */
+    fun onAppResumed() {
+        refreshLocal()
+        if (tabActive) refresh()
+    }
+
+    /**
+     * Fast local-only aggregation of the 4 tracker repositories.
+     * Never touches ML Kit / AICore; keeps the top 360° Pulse Ring and center Bento tile synced live.
+     */
+    fun refreshLocal() {
+        localRefreshJob?.cancel()
+        localRefreshJob = viewModelScope.launch {
+            val (snapshot, sevenDay, baseReport) = withContext(Dispatchers.IO) {
+                val (snap, history) = buildSnapshotAndHistory()
+                val report = InsightsBridge.computeBaseReport(snap)
+                Triple(snap, history, report)
+            }
+            _state.update { current ->
+                current.copy(
+                    report = baseReport,
+                    snapshot = snapshot,
+                    sevenDayBalance = sevenDay
+                )
+            }
+        }
     }
 
     fun forceRefresh() {
@@ -165,9 +204,8 @@ class InsightsViewModel(app: Application) : AndroidViewModel(app) {
         val app = getApplication<Application>()
         val optimizer = (app as? HealthIndia360App)?.downOptimizer
         val finalReport = withContext(Dispatchers.IO) {
-            InsightsBridge.generateInsights(app, snapshot, optimizer).also { result ->
-                ViewCache.remove(cacheKey)
-                ViewCache.getOrCompute(cacheKey) { result }
+            InsightsBridge.generateInsights(app, snapshot, optimizer, baseReport).also { result ->
+                ViewCache.put(cacheKey, result)
             }
         }
 

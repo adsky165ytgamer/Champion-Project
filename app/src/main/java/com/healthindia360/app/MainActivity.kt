@@ -3,8 +3,10 @@
 package com.healthindia360.app
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -12,63 +14,69 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.viewModels
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
-import androidx.compose.animation.*
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material3.*
+import androidx.activity.viewModels
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
-import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.healthindia360.app.R
+import com.healthindia360.app.cache.ViewCache
+import com.healthindia360.app.data.ExerciseEntry
+import com.healthindia360.app.data.ExerciseRepository
+import com.healthindia360.app.data.ExerciseRoutine
+import com.healthindia360.app.data.ExerciseType
+import com.healthindia360.app.data.Focus
+import com.healthindia360.app.data.HydrationPoint
+import com.healthindia360.app.data.HydrationType
+import com.healthindia360.app.data.Intensity
+import com.healthindia360.app.data.Repository
+import com.healthindia360.app.data.SleepEntry
 import com.healthindia360.app.data.SleepRepository
-import com.healthindia360.app.data.StridePreset
+import com.healthindia360.app.data.StepEntry
+import com.healthindia360.app.data.StepsRepository
 import com.healthindia360.app.data.TimeUtil
 import com.healthindia360.app.data.WalkType
+import com.healthindia360.app.data.WaterEntry
+import com.healthindia360.app.data.WellnessPillar
+import com.healthindia360.app.python.InsightsBridge
 import com.healthindia360.app.sensor.StepSensorController
+import com.healthindia360.app.ui.BentoSheet
+import com.healthindia360.app.ui.ExerciseDetailSheet
 import com.healthindia360.app.ui.ExerciseViewModel
-import com.healthindia360.app.ui.InsightsContent
+import com.healthindia360.app.ui.HealthIndia360BentoScreen
+import com.healthindia360.app.ui.InsightsSimulatorSheet
 import com.healthindia360.app.ui.InsightsViewModel
-import com.healthindia360.app.ui.SleepContent
+import com.healthindia360.app.ui.MedicineBillsPharmacySheet
+import com.healthindia360.app.ui.MedicineOcrSheet
+import com.healthindia360.app.ui.MedicineRemindersSheet
+import com.healthindia360.app.ui.MedicineViewModel
+import com.healthindia360.app.ui.SleepDetailSheet
 import com.healthindia360.app.ui.SleepViewModel
+import com.healthindia360.app.ui.StepsDetailSheet
 import com.healthindia360.app.ui.StepsViewModel
+import com.healthindia360.app.ui.StreakDetailSheet
+import com.healthindia360.app.ui.WaterDetailSheet
 import com.healthindia360.app.ui.WaterTrackerViewModel
-import com.healthindia360.app.ui.ExerciseContent
-import com.healthindia360.app.ui.components.AmountPresets
-import com.healthindia360.app.ui.components.EmptyState
-import com.healthindia360.app.ui.components.EntryRow
-import com.healthindia360.app.ui.components.HeroIntakeCard
-import com.healthindia360.app.ui.components.HeroStepCard
-import com.healthindia360.app.ui.components.StepEmptyState
-import com.healthindia360.app.ui.components.StepPresets
-import com.healthindia360.app.ui.components.StepRow
-import com.healthindia360.app.ui.components.StridePresetSelector
-import com.healthindia360.app.ui.components.WalkTypeSelector
 import com.healthindia360.app.ui.theme.HealthIndia360Theme
-import com.projectdown.stack.adaptive.AdaptiveUiSpec
 import com.projectdown.stack.adaptive.DownAdaptiveRoot
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.LocalDate
 
 class MainActivity : ComponentActivity() {
     private val waterViewModel: WaterTrackerViewModel by viewModels()
@@ -76,11 +84,9 @@ class MainActivity : ComponentActivity() {
     private val exerciseViewModel: ExerciseViewModel by viewModels()
     private val sleepViewModel: SleepViewModel by viewModels()
     private val insightsViewModel: InsightsViewModel by viewModels()
+    private val medicineViewModel: MedicineViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Install the splash screen BEFORE super.onCreate() so the system keeps
-        // showing the frozen splash frame until the first Compose frame is ready —
-        // eliminates the blank frame between process start and the first draw.
         installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -89,15 +95,15 @@ class MainActivity : ComponentActivity() {
             DownAdaptiveRoot(
                 widthSizeClass = windowSizeClass.widthSizeClass,
                 optimizer = (application as HealthIndia360App).downOptimizer
-            ) { adaptiveSpec ->
+            ) {
                 HealthIndia360Theme {
                     HealthIndia360Root(
-                        adaptiveSpec = adaptiveSpec,
                         waterViewModel = waterViewModel,
                         stepsViewModel = stepsViewModel,
                         exerciseViewModel = exerciseViewModel,
                         sleepViewModel = sleepViewModel,
-                        insightsViewModel = insightsViewModel
+                        insightsViewModel = insightsViewModel,
+                        medicineViewModel = medicineViewModel
                     )
                 }
             }
@@ -106,346 +112,78 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // "Today" can change while the app sits in the background (midnight
-        // rollover), so re-derive every screen's data whenever the app returns.
         waterViewModel.refresh()
         stepsViewModel.refresh()
         exerciseViewModel.refresh()
         sleepViewModel.refresh()
-        insightsViewModel.refresh()
+        medicineViewModel.refresh()
+        insightsViewModel.onAppResumed()
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HealthIndia360Root(
-    adaptiveSpec: AdaptiveUiSpec,
     waterViewModel: WaterTrackerViewModel,
     stepsViewModel: StepsViewModel,
     exerciseViewModel: ExerciseViewModel,
     sleepViewModel: SleepViewModel,
-    insightsViewModel: InsightsViewModel
+    insightsViewModel: InsightsViewModel,
+    medicineViewModel: MedicineViewModel
 ) {
-    var tab by rememberSaveable { mutableStateOf(0) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
     val waterState by waterViewModel.state.collectAsStateWithLifecycle()
     val stepsState by stepsViewModel.state.collectAsStateWithLifecycle()
+    val exerciseState by exerciseViewModel.state.collectAsStateWithLifecycle()
+    val sleepState by sleepViewModel.state.collectAsStateWithLifecycle()
+    val insightsState by insightsViewModel.state.collectAsStateWithLifecycle()
+    val medicineState by medicineViewModel.state.collectAsStateWithLifecycle()
 
-    BackHandler(enabled = tab != 0) {
-        tab = 0
+    var activeSheet by rememberSaveable { mutableStateOf(BentoSheet.NONE) }
+    var demoLoaded by rememberSaveable { mutableStateOf(false) }
+
+    BackHandler(enabled = activeSheet != BentoSheet.NONE) {
+        activeSheet = BentoSheet.NONE
     }
 
-    LaunchedEffect(tab) {
-        if (tab == 4) {
+    // Keep the top 360° Pulse Ring, center AI tile, and 7-day streak synced immediately on any mutation
+    LaunchedEffect(
+        waterState.summary,
+        stepsState.summary,
+        exerciseState.summary,
+        sleepState.summary
+    ) {
+        insightsViewModel.refreshLocal()
+    }
+
+    // Gate on-device ML Kit / AICore exclusively to when the user opens the 360° Insights sheet
+    LaunchedEffect(activeSheet) {
+        val isInsightsOpen = activeSheet == BentoSheet.INSIGHTS
+        insightsViewModel.setTabActive(isInsightsOpen)
+        if (isInsightsOpen) {
             insightsViewModel.refresh()
         }
     }
 
-    val navItems = listOf(
-        "Water" to R.drawable.ic_nav_water,
-        "Steps" to R.drawable.ic_nav_steps,
-        "Exercise" to R.drawable.ic_nav_exercise,
-        "Sleep" to R.drawable.ic_nav_sleep,
-        "Insights" to R.drawable.ic_nav_insights
-    )
-    val useRail = adaptiveSpec.widthSizeClass != WindowWidthSizeClass.Compact
-
-    Scaffold(
-        contentWindowInsets = ScaffoldDefaults.contentWindowInsets.union(WindowInsets.navigationBars),
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        when (tab) {
-                            0 -> "HealthIndia360 · Water"
-                            1 -> "HealthIndia360 · Steps"
-                            2 -> "HealthIndia360 · Exercise"
-                            3 -> "HealthIndia360 · Sleep"
-                            else -> "HealthIndia360 · Insights"
-                        },
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface
-                )
-            )
-        },
-        bottomBar = {
-            if (!useRail) {
-                NavigationBar(
-                    windowInsets = WindowInsets.navigationBars
-                ) {
-                    navItems.forEachIndexed { index, (label, icon) ->
-                        NavigationBarItem(
-                            selected = tab == index,
-                            onClick = { tab = index },
-                            icon = { Icon(painterResource(icon), contentDescription = label) },
-                            label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            modifier = Modifier.testTag("nav_tab_${label.lowercase()}")
-                        )
-                    }
-                }
-            }
-        }
-    ) { padding ->
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .consumeWindowInsets(padding)
-                .imePadding()
-        ) {
-            if (useRail) {
-                NavigationRail(
-                    modifier = Modifier.fillMaxHeight()
-                ) {
-                    navItems.forEachIndexed { index, (label, icon) ->
-                        NavigationRailItem(
-                            selected = tab == index,
-                            onClick = { tab = index },
-                            icon = { Icon(painterResource(icon), contentDescription = label) },
-                            label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            modifier = Modifier.testTag("nav_rail_${label.lowercase()}")
-                        )
-                    }
-                }
-            }
-            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                when (tab) {
-                    0 -> WaterScreenContent(waterViewModel, waterState)
-                    1 -> StepsScreenContent(stepsViewModel, stepsState)
-                    2 -> ExerciseContent(exerciseViewModel)
-                    3 -> SleepContent(sleepViewModel)
-                    else -> InsightsContent(
-                        vm = insightsViewModel,
-                        adaptiveSpec = adaptiveSpec,
-                        onNavigateToTab = { target -> tab = target.coerceIn(0, 4) }
-                    )
-                }
-            }
-        }
-    }
-}
-
-// ===========================================================================
-// Water Tracker (Feature 1)
-// ===========================================================================
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun WaterScreenContent(
-    viewModel: WaterTrackerViewModel,
-    state: com.healthindia360.app.ui.UiState
-) {
-    var showLogDialog by remember { mutableStateOf(false) }
-    var logTime by remember { mutableStateOf(state.nowTime) }
-    var logAmount by remember { mutableStateOf(250) }
-
-    var showScheduleDialog by remember { mutableStateOf(false) }
-    var schStart by remember { mutableStateOf("08:00") }
-    var schEnd by remember { mutableStateOf("20:00") }
-    var schInterval by remember { mutableStateOf("2") }
-    var schAmount by remember { mutableStateOf(250) }
-
-    var showGoalDialog by remember { mutableStateOf(false) }
-    var goalInput by remember { mutableStateOf(state.goalMl.toString()) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        HeroIntakeCard(
-            totalMl = state.summary.totalMl,
-            goalMl = state.goalMl,
-            glasses = state.summary.glasses,
-            progress = state.summary.progressPercent,
-            goalReached = state.summary.isGoalReached
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            FilledTonalButton(
-                onClick = { logTime = TimeUtil.nowTime(); showLogDialog = true },
-                modifier = Modifier.weight(1f).height(56.dp),
-                shape = RoundedCornerShape(28.dp)
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("Log Water", fontWeight = FontWeight.SemiBold)
-            }
-            FilledTonalButton(
-                onClick = { showScheduleDialog = true },
-                modifier = Modifier.weight(1f).height(56.dp),
-                shape = RoundedCornerShape(28.dp)
-            ) {
-                Text("Hourly Schedule", fontWeight = FontWeight.SemiBold)
-            }
-            AssistChip(
-                onClick = { showGoalDialog = true; goalInput = state.goalMl.toString() },
-                label = { Text("Goal ${state.goalMl}ml") },
-                modifier = Modifier.height(56.dp)
-            )
-        }
-
-        Text(
-            "Today's Log",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold
-        )
-
-        val todays = state.entries
-        if (todays.isEmpty()) {
-            EmptyState()
-        } else {
-            todays.forEach { entry ->
-                EntryRow(
-                    entry = entry,
-                    onToggle = { viewModel.toggleDrunk(entry.id) },
-                    onDelete = { viewModel.removeEntry(entry.id) }
-                )
-            }
-        }
-        Spacer(Modifier.height(24.dp))
-    }
-
-    if (showLogDialog) {
-        AlertDialog(
-            onDismissRequest = { showLogDialog = false },
-            title = { Text("Log Water") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    TextField(
-                        value = logTime, onValueChange = { logTime = TimeUtil.sanitizeTime(it) },
-                        label = { Text("Time (HH:MM)") }, singleLine = true,
-                        isError = logTime.isNotEmpty() && !TimeUtil.isValidTime(logTime),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    AmountPresets(selected = logAmount, onSelected = { logAmount = it })
-                    TextField(
-                        value = logAmount.toString(),
-                        onValueChange = { it.toIntOrNull()?.let { v -> if (v in 1..5000) logAmount = v } },
-                        label = { Text("Amount (ml) — custom") }, singleLine = true,
-                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = { viewModel.addOneOff(logTime, logAmount); showLogDialog = false },
-                    enabled = TimeUtil.isValidTime(logTime)
-                ) { Text("Save") }
-            },
-            dismissButton = { TextButton(onClick = { showLogDialog = false }) { Text("Cancel") } }
-        )
-    }
-
-    if (showScheduleDialog) {
-        AlertDialog(
-            onDismissRequest = { showScheduleDialog = false },
-            title = { Text("Repeat Hourly Schedule") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    TextField(value = schStart, onValueChange = { schStart = TimeUtil.sanitizeTime(it) }, label = { Text("Start (HH:MM)") }, singleLine = true, isError = schStart.isNotEmpty() && !TimeUtil.isValidTime(schStart), modifier = Modifier.fillMaxWidth())
-                    TextField(value = schEnd, onValueChange = { schEnd = TimeUtil.sanitizeTime(it) }, label = { Text("End (HH:MM)") }, singleLine = true, isError = schEnd.isNotEmpty() && !TimeUtil.isValidTime(schEnd), supportingText = { if (TimeUtil.isValidTime(schStart) && TimeUtil.isValidTime(schEnd) && schEnd < schStart) Text("End must be after start") }, modifier = Modifier.fillMaxWidth())
-                    TextField(
-                        value = schInterval,
-                        onValueChange = { schInterval = it.filter { c -> c.isDigit() }.take(2) },
-                        label = { Text("Every N hours") }, singleLine = true,
-                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    AmountPresets(selected = schAmount, onSelected = { schAmount = it })
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    schInterval.toIntOrNull()?.let { n ->
-                        if (n in 1..12) { viewModel.addHourlySchedule(schStart, schEnd, n, schAmount); showScheduleDialog = false }
-                    }
-                }, enabled = TimeUtil.isValidTime(schStart) && TimeUtil.isValidTime(schEnd) && schEnd >= schStart) { Text("Create") }
-            },
-            dismissButton = { TextButton(onClick = { showScheduleDialog = false }) { Text("Cancel") } }
-        )
-    }
-
-    if (showGoalDialog) {
-        AlertDialog(
-            onDismissRequest = { showGoalDialog = false },
-            title = { Text("Daily Goal") },
-            text = {
-                TextField(
-                    value = goalInput,
-                    onValueChange = { goalInput = it.filter { c -> c.isDigit() }.take(4) },
-                    label = { Text("Goal (ml)") }, singleLine = true,
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { goalInput.toIntOrNull()?.let { viewModel.setGoal(it) }; showGoalDialog = false }) { Text("Save") }
-            },
-            dismissButton = { TextButton(onClick = { showGoalDialog = false }) { Text("Cancel") } }
-        )
-    }
-}
-
-// ===========================================================================
-// Step Counter (Feature 2)
-// ===========================================================================
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun StepsScreenContent(
-    viewModel: StepsViewModel,
-    state: com.healthindia360.app.ui.StepsUiState
-) {
-    val context = LocalContext.current
-
-    // ---- Add-steps form state ----
-    var stepInput by remember { mutableStateOf("") }
-    var selectedPreset by remember { mutableStateOf<Int?>(null) }
-    var walkType by remember { mutableStateOf(WalkType.CASUAL) }
-
-    // ---- Stride / goal dialog state ----
-    var showGoalDialog by remember { mutableStateOf(false) }
-    var goalInput by remember { mutableStateOf(state.goal.toString()) }
-    var showStrideDialog by remember { mutableStateOf(false) }
-    var customStride by remember { mutableStateOf(state.stride.strideMeters.toString()) }
-
-    // ---- Sensor (gated, unverified) ----
+    // Hardware Step Sensor Controller (gated & battery-safe)
     val sensorController = remember(context) {
         val sleepRepo = SleepRepository(context.applicationContext)
         StepSensorController(
             context = context,
-            onSteps = { delta -> viewModel.addSensorSteps(delta) },
+            onSteps = { delta -> stepsViewModel.addSensorSteps(delta) },
             quietWindow = { sleepRepo.quietWindow() }
         )
     }
     val sensorStatus by sensorController.status.collectAsStateWithLifecycle()
-    var askedPermission by rememberSaveable { mutableStateOf(false) }
-    val permissionLauncher = rememberLauncherForActivityResult(
+    var askedSensorPermission by rememberSaveable { mutableStateOf(false) }
+    val sensorPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        askedPermission = true
+        askedSensorPermission = true
         if (granted) sensorController.start()
     }
-    // Listen only while the app is visible (saves battery on low-end phones) and
-    // re-check permission on return, e.g. after the user flips it in system Settings.
+
     DisposableEffect(context) {
         val owner = context as? LifecycleOwner
         val observer = LifecycleEventObserver { _, event ->
@@ -462,233 +200,274 @@ private fun StepsScreenContent(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        HeroStepCard(
-            totalSteps = state.summary.totalSteps,
-            distanceKm = state.summary.distanceKm,
-            distanceM = state.summary.distanceM,
-            goal = state.goal,
-            progress = state.summary.progressPercent,
-            estimatedCalories = state.summary.estimatedCalories,
-            estimatedMinutes = state.summary.estimatedMinutes,
-            goalReached = state.summary.isGoalReached
+    HealthIndia360BentoScreen(
+        waterState = waterState,
+        stepsState = stepsState,
+        exerciseState = exerciseState,
+        sleepState = sleepState,
+        insightsState = insightsState,
+        medicineState = medicineState,
+        demoLoaded = demoLoaded,
+        onLoadDemo = {
+            scope.launch {
+                withContext(Dispatchers.IO) {
+                    seedDemoDayData(context.applicationContext)
+                }
+                medicineViewModel.loadDemoData()
+                waterViewModel.refresh()
+                stepsViewModel.refresh()
+                exerciseViewModel.refresh()
+                sleepViewModel.refresh()
+                insightsViewModel.refreshLocal()
+                demoLoaded = true
+            }
+        },
+        onQuickAddWater = {
+            waterViewModel.addOneOff(TimeUtil.nowTime(), 250)
+        },
+        onQuickAddSteps = {
+            stepsViewModel.addSteps(1000, WalkType.BRISK)
+        },
+        onQuickMarkNextDose = {
+            medicineViewModel.markNextDoseTaken()
+        },
+        onOpenSheet = { sheet -> activeSheet = sheet }
+    )
+
+    when (activeSheet) {
+        BentoSheet.NONE -> Unit
+
+        BentoSheet.WATER -> WaterDetailSheet(
+            state = waterState,
+            onDismiss = { activeSheet = BentoSheet.NONE },
+            onAddOneOff = { time, ml -> waterViewModel.addOneOff(time, ml) },
+            onAddHourlySchedule = { start, end, interval, ml ->
+                waterViewModel.addHourlySchedule(start, end, interval, ml)
+            },
+            onToggleDrunk = { id -> waterViewModel.toggleDrunk(id) },
+            onRemoveEntry = { id -> waterViewModel.removeEntry(id) },
+            onSetGoal = { goal -> waterViewModel.setGoal(goal) }
         )
 
-        // ---- Add steps card ----
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-            shape = RoundedCornerShape(24.dp)
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Text(
-                    "Log Steps",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-                TextField(
-                    value = stepInput,
-                    onValueChange = {
-                        stepInput = it.filter { c -> c.isDigit() }.take(6)
-                        selectedPreset = null
-                    },
-                    label = { Text("Enter Your Steps") },
-                    singleLine = true,
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
-                    ),
-                    modifier = Modifier.fillMaxWidth().height(56.dp)
-                )
-                StepPresets(
-                    selected = selectedPreset,
-                    onSelected = { s -> selectedPreset = s; stepInput = s.toString() }
-                )
-                Text("Walk type", style = MaterialTheme.typography.labelLarge)
-                WalkTypeSelector(current = walkType, onSelected = { walkType = it })
+        BentoSheet.STEPS -> StepsDetailSheet(
+            state = stepsState,
+            sensorStatus = sensorStatus,
+            onRequestSensorPermission = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val activity = context as? android.app.Activity
+                    val blocked = askedSensorPermission && activity != null &&
+                        !ActivityCompat.shouldShowRequestPermissionRationale(
+                            activity, Manifest.permission.ACTIVITY_RECOGNITION
+                        )
+                    if (blocked) {
+                        context.startActivity(
+                            Intent(
+                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.fromParts("package", context.packageName, null)
+                            )
+                        )
+                    } else {
+                        sensorPermissionLauncher.launch(Manifest.permission.ACTIVITY_RECOGNITION)
+                    }
+                } else {
+                    sensorController.start()
+                }
+            },
+            onDismiss = { activeSheet = BentoSheet.NONE },
+            onAddSteps = { count, walkType -> stepsViewModel.addSteps(count, walkType) },
+            onRemoveEntry = { id -> stepsViewModel.removeEntry(id) },
+            onResetToday = { stepsViewModel.resetToday() },
+            onSetGoal = { goal -> stepsViewModel.setGoal(goal) },
+            onSetStride = { strideM -> stepsViewModel.setStride(strideM) }
+        )
 
-                // Resolve steps to save: prefer explicit input, else preset
-                val stepsToSave = stepInput.toIntOrNull() ?: selectedPreset ?: 0
-                Button(
-                    onClick = {
-                        if (stepsToSave > 0) {
-                            viewModel.addSteps(stepsToSave, walkType)
-                            stepInput = ""
-                            selectedPreset = null
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth().height(56.dp),
-                    shape = RoundedCornerShape(28.dp),
-                    enabled = stepsToSave > 0
-                ) {
-                    Icon(Icons.Filled.Add, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Save Steps", fontWeight = FontWeight.SemiBold)
+        BentoSheet.EXERCISE -> ExerciseDetailSheet(
+            state = exerciseState,
+            onDismiss = { activeSheet = BentoSheet.NONE },
+            onLogExercise = { type, mins, dist, intensity, focus, notes, custom ->
+                exerciseViewModel.logExercise(type, mins, dist, intensity, focus, notes, custom)
+            },
+            onRunRoutine = { routine -> exerciseViewModel.runRoutine(routine) },
+            onCreateRoutine = { name, type, mins, dist, custom, points ->
+                exerciseViewModel.createRoutine(name, type, mins, dist, custom, points)
+            },
+            onRemoveEntry = { id -> exerciseViewModel.removeEntry(id) },
+            onRemoveRoutine = { id -> exerciseViewModel.removeRoutine(id) }
+        )
+
+        BentoSheet.SLEEP -> SleepDetailSheet(
+            state = sleepState,
+            onDismiss = { activeSheet = BentoSheet.NONE },
+            onLogPreset = { hours -> sleepViewModel.logPreset(hours) },
+            onLogEntry = { bedtime, wake, quality, note ->
+                sleepViewModel.logEntry(bedtime, wake, quality, note = note)
+            },
+            onRemoveEntry = { id -> sleepViewModel.removeEntry(id) },
+            onUndoRemove = { sleepViewModel.undoRemove() },
+            onSetGoalHours = { hours -> sleepViewModel.setGoalHours(hours) },
+            onSetRemindersEnabled = { enabled -> sleepViewModel.setRemindersEnabled(enabled) }
+        )
+
+        BentoSheet.INSIGHTS -> InsightsSimulatorSheet(
+            state = insightsState,
+            onDismiss = { activeSheet = BentoSheet.NONE },
+            onForceRefresh = { insightsViewModel.forceRefresh() },
+            onOpenPillarSheet = { pillar ->
+                activeSheet = when (pillar) {
+                    WellnessPillar.WATER -> BentoSheet.WATER
+                    WellnessPillar.STEPS -> BentoSheet.STEPS
+                    WellnessPillar.EXERCISE -> BentoSheet.EXERCISE
+                    WellnessPillar.SLEEP -> BentoSheet.SLEEP
                 }
             }
-        }
+        )
 
-        // ---- Settings: stride, goal, sensor, reset ----
-        Text("Settings", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-            shape = RoundedCornerShape(24.dp)
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Text("Stride length", style = MaterialTheme.typography.labelLarge)
-                StridePresetSelector(
-                    current = StridePreset.fromKey(state.stride.preset),
-                    onSelected = { p ->
-                        viewModel.setStride(p.meters)
-                        if (p == StridePreset.CUSTOM) showStrideDialog = true
-                    }
-                )
-                AssistChip(
-                    onClick = { showStrideDialog = true; customStride = state.stride.strideMeters.toString() },
-                    label = { Text("Stride ${state.stride.strideMeters} m") },
-                    modifier = Modifier.height(48.dp)
-                )
+        BentoSheet.STREAK -> StreakDetailSheet(
+            sevenDayBalance = insightsState.sevenDayBalance,
+            onDismiss = { activeSheet = BentoSheet.NONE }
+        )
 
-                AssistChip(
-                    onClick = { showGoalDialog = true; goalInput = state.goal.toString() },
-                    label = { Text("Goal ${state.goal} steps") },
-                    modifier = Modifier.height(48.dp)
-                )
-
-                AssistChip(
-                    onClick = { viewModel.resetToday() },
-                    label = { Text("Reset today's steps") },
-                    modifier = Modifier.height(48.dp)
-                )
-
-                // Sensor honesty: gated, clearly marked unverified
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Step sensor", style = MaterialTheme.typography.labelLarge)
-                        Text(
-                            when (sensorStatus) {
-                                StepSensorController.Status.ACTIVE_UNVERIFIED ->
-                                    "Active · unverified (manual entry is primary)"
-                                StepSensorController.Status.PERMISSION_DENIED ->
-                                    "Permission not granted"
-                                StepSensorController.Status.UNAVAILABLE ->
-                                    "Sensor unavailable on this device"
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            val activity = context as? android.app.Activity
-                            val blocked = askedPermission && activity != null &&
-                                !ActivityCompat.shouldShowRequestPermissionRationale(
-                                    activity, Manifest.permission.ACTIVITY_RECOGNITION
-                                )
-                            if (blocked) {
-                                // "Don't ask again": the system dialog won't show, so open Settings.
-                                context.startActivity(
-                                    Intent(
-                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                        Uri.fromParts("package", context.packageName, null)
-                                    )
-                                )
-                            } else {
-                                permissionLauncher.launch(Manifest.permission.ACTIVITY_RECOGNITION)
-                            }
-                        },
-                        enabled = sensorStatus == StepSensorController.Status.PERMISSION_DENIED,
-                        modifier = Modifier.height(48.dp)
-                    ) {
-                        Text(
-                            when (sensorStatus) {
-                                StepSensorController.Status.ACTIVE_UNVERIFIED -> "On"
-                                StepSensorController.Status.UNAVAILABLE -> "N/A"
-                                else -> "Enable"
-                            }
-                        )
-                    }
-                }
-            }
-        }
-
-        // ---- Today's steps log ----
-        Text("Today's Steps", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        val todays = state.entries
-        if (todays.isEmpty()) {
-            StepEmptyState()
-        } else {
-            todays.forEach { entry ->
-                StepRow(entry = entry, onDelete = { viewModel.removeEntry(entry.id) })
-            }
-        }
-        Spacer(Modifier.height(24.dp))
-    }
-
-    // ---------- Goal dialog ----------
-    if (showGoalDialog) {
-        AlertDialog(
-            onDismissRequest = { showGoalDialog = false },
-            title = { Text("Daily Step Goal") },
-            text = {
-                TextField(
-                    value = goalInput,
-                    onValueChange = { goalInput = it.filter { c -> c.isDigit() }.take(5) },
-                    label = { Text("Goal (steps)") }, singleLine = true,
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
+        BentoSheet.OCR -> MedicineOcrSheet(
+            state = medicineState,
+            onDismiss = { activeSheet = BentoSheet.NONE },
+            onSampleStrip = { medicineViewModel.loadSampleStrip() },
+            onOcrTextDetected = { raw -> medicineViewModel.onOcrTextDetected(raw) },
+            onDraftChange = { name, dosage, expiry ->
+                medicineViewModel.updateDraft(name, dosage, expiry)
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    goalInput.toIntOrNull()?.let { if (it in 100..100000) viewModel.setGoal(it) }
-                    showGoalDialog = false
-                }) { Text("Save") }
+            onSaveMedicine = { name, dosage, expiry, addReminder, slot ->
+                medicineViewModel.saveScannedMedicine(name, dosage, expiry, addReminder, slot)
             },
-            dismissButton = { TextButton(onClick = { showGoalDialog = false }) { Text("Cancel") } }
+            onDeleteScan = { id -> medicineViewModel.removeScannedMedicine(id) }
+        )
+
+        BentoSheet.REMINDERS -> MedicineRemindersSheet(
+            state = medicineState,
+            onDismiss = { activeSheet = BentoSheet.NONE },
+            onToggleTaken = { id -> medicineViewModel.toggleReminderTaken(id) },
+            onAddReminder = { name, dosage, slot ->
+                medicineViewModel.addReminder(name, dosage, slot)
+            },
+            onDeleteReminder = { id -> medicineViewModel.removeReminder(id) }
+        )
+
+        BentoSheet.BILLS -> MedicineBillsPharmacySheet(
+            state = medicineState,
+            onDismiss = { activeSheet = BentoSheet.NONE },
+            onAddBill = { store, amount, notes ->
+                medicineViewModel.addBill(store, amount, notes)
+            },
+            onDeleteBill = { id -> medicineViewModel.removeBill(id) }
         )
     }
+}
 
-    // ---------- Custom stride dialog ----------
-    if (showStrideDialog) {
-        AlertDialog(
-            onDismissRequest = { showStrideDialog = false },
-            title = { Text("Custom Stride") },
-            text = {
-                TextField(
-                    value = customStride,
-                    onValueChange = { customStride = it.filter { c -> c.isDigit() || c == '.' }.take(4) },
-                    label = { Text("Stride (m)") }, singleLine = true,
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    customStride.toDoubleOrNull()?.let { m ->
-                        if (m in 0.30..1.50) { viewModel.setStride(m); showStrideDialog = false }
-                    }
-                }) { Text("Save") }
-            },
-            dismissButton = { TextButton(onClick = { showStrideDialog = false }) { Text("Cancel") } }
+private fun seedDemoDayData(context: Context) {
+    val today = TimeUtil.todayStr()
+    val todayDate = runCatching { LocalDate.parse(today) }.getOrElse { LocalDate.now() }
+
+    val waterRepo = Repository(context)
+    val stepsRepo = StepsRepository(context)
+    val exerciseRepo = ExerciseRepository(context)
+    val sleepRepo = SleepRepository(context)
+
+    // 1. Water: 1,750 ml / 2,000 ml today + past 6 days for streak
+    val baseWater = waterRepo.getEntries().filterNot { it.id.startsWith("demo_") }.toMutableList()
+    baseWater += WaterEntry("demo_w_today_1", "07:30", 250, today, WaterEntry.EntryType.ONE_OFF, true, null)
+    baseWater += WaterEntry("demo_w_today_2", "10:15", 750, today, WaterEntry.EntryType.ONE_OFF, true, null)
+    baseWater += WaterEntry("demo_w_today_3", "13:00", 300, today, WaterEntry.EntryType.ONE_OFF, true, null)
+    baseWater += WaterEntry("demo_w_today_4", "16:30", 450, today, WaterEntry.EntryType.ONE_OFF, true, null)
+    for (offset in 1..6) {
+        val d = todayDate.minusDays(offset.toLong()).toString()
+        val ml = if (offset % 2 == 0) 2000 else 1500
+        baseWater += WaterEntry("demo_w_hist_$offset", "12:00", ml, d, WaterEntry.EntryType.ONE_OFF, true, null)
+    }
+    waterRepo.saveEntries(baseWater)
+
+    // 2. Steps: 7,850 / 10,000 steps today + past 6 days
+    val baseSteps = stepsRepo.getEntries().filterNot { it.id.startsWith("demo_") }.toMutableList()
+    baseSteps += StepEntry("demo_s_today_1", 5200, today, WalkType.BRISK, "07:10", StepEntry.EntryType.ONE_OFF)
+    baseSteps += StepEntry("demo_s_today_2", 2650, today, WalkType.CASUAL, "14:20", StepEntry.EntryType.ONE_OFF)
+    for (offset in 1..6) {
+        val d = todayDate.minusDays(offset.toLong()).toString()
+        val count = if (offset == 3) 4800 else 8200
+        baseSteps += StepEntry("demo_s_hist_$offset", count, d, WalkType.BRISK, "08:00", StepEntry.EntryType.ONE_OFF)
+    }
+    stepsRepo.saveEntries(baseSteps)
+
+    // 3. Exercise: Surya Namaskar + Brisk Walk + saved routine
+    val baseExercises = exerciseRepo.getEntries().filterNot { it.id.startsWith("demo_") }.toMutableList()
+    baseExercises += ExerciseEntry(
+        id = "demo_e_today_1",
+        exerciseType = ExerciseType.YOGA,
+        minutes = 20,
+        date = today,
+        time = "06:45",
+        intensity = Intensity.MODERATE,
+        focus = Focus.FLEXIBILITY,
+        customName = "Surya Namaskar",
+        type = ExerciseEntry.EntryType.ROUTINE,
+        routineId = "demo_rt_surya"
+    )
+    baseExercises += ExerciseEntry(
+        id = "demo_e_today_2",
+        exerciseType = ExerciseType.WALKING,
+        minutes = 25,
+        date = today,
+        time = "17:45",
+        distanceM = 2100.0,
+        intensity = Intensity.MODERATE,
+        focus = Focus.CARDIO,
+        customName = "Evening Walk",
+        type = ExerciseEntry.EntryType.ONE_OFF
+    )
+    for (offset in 1..6) {
+        val d = todayDate.minusDays(offset.toLong()).toString()
+        val mins = if (offset % 3 == 0) 15 else 30
+        baseExercises += ExerciseEntry(
+            id = "demo_e_hist_$offset",
+            exerciseType = ExerciseType.YOGA,
+            minutes = mins,
+            date = d,
+            time = "07:00",
+            customName = "Surya Namaskar"
         )
     }
+    exerciseRepo.saveEntries(baseExercises)
+
+    val baseRoutines = exerciseRepo.getRoutines().filterNot { it.id.startsWith("demo_") }.toMutableList()
+    baseRoutines += ExerciseRoutine(
+        id = "demo_rt_surya",
+        name = "Morning Surya Namaskar",
+        exerciseType = ExerciseType.YOGA,
+        targetMinutes = 20,
+        customName = "Surya Namaskar",
+        hydrationPoints = listOf(HydrationPoint(HydrationType.AFTER, amountMl = 250)),
+        createdAt = today
+    )
+    exerciseRepo.saveRoutines(baseRoutines)
+
+    // 4. Sleep: 7.5 hr today + past 6 nights
+    val sleepEntries = sleepRepo.getEntries().filterNot { it.id.startsWith("demo_") }.toMutableList()
+    val nowMs = System.currentTimeMillis()
+    for (offset in 0..6) {
+        val d = todayDate.minusDays(offset.toLong()).toString()
+        val wake = if (offset % 2 == 0) "06:30" else "07:00"
+        val mins = if (offset % 2 == 0) 450 else 480
+        sleepEntries += SleepEntry(
+            id = "demo_sl_$offset",
+            dateKey = d,
+            bedtime = "23:00",
+            wakeTime = wake,
+            durationMinutes = mins,
+            qualityRating = 4,
+            entryType = SleepEntry.EntryType.ONE_OFF,
+            note = "Restful recovery",
+            updatedAtEpochMs = nowMs - offset * 1000L
+        )
+    }
+    sleepRepo.mergeEntries(sleepEntries)
+
+    ViewCache.clear()
+    InsightsBridge.clearPythonCache()
 }

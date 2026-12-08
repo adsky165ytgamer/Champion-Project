@@ -33,3 +33,19 @@
 # though AndroidX references it behind an API-level guard. The class exists on
 # supported devices; suppress only this missing compile-stub warning.
 -dontwarn android.hardware.fingerprint.FingerprintManager
+
+# ---- ML Kit / AICore start-up hardening -------------------------------------
+# ML Kit builds its components through Firebase-style ComponentRegistrar classes that are listed in
+# the manifest and instantiated by reflection (no-arg constructor + getComponents()). If R8 strips or
+# renames them the app force-closes at start-up.
+-keep interface com.google.firebase.components.ComponentRegistrar { *; }
+-keep class * implements com.google.firebase.components.ComponentRegistrar {
+    public <init>();
+    java.util.List getComponents();
+}
+-keep class com.google.firebase.components.** { *; }
+-keep class com.google.mlkit.common.** { *; }
+-keep class com.google.mlkit.genai.** { *; }
+-keep class com.google.android.aicore.** { *; }
+-dontwarn com.google.mlkit.common.**
+-dontwarn com.google.android.aicore.**

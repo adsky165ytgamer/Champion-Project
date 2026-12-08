@@ -9,8 +9,23 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
+    <!-- Optional camera for Medicine Strip OCR scanner (runtime permission requested cleanly) -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+
     <!-- Step sensor is optional: the app works with manual entry on devices without it -->
     <uses-feature android:name="android.hardware.sensor.stepcounter" android:required="false" />
+
+    <!-- Package visibility (Android 11+): lets the app see whether AICore is installed before it
+         touches ML Kit GenAI, and resolve map apps for nearby pharmacy lookup. -->
+    <queries>
+        <package android:name="com.google.android.aicore" />
+        <package android:name="com.samsung.android.aicore" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="geo" />
+        </intent>
+    </queries>
 
     <application
         android:name=".HealthIndia360App"

@@ -33,12 +33,18 @@ object ViewCache {
         return value
     }
 
-    /** Return a cached value if present, or null without inserting into LruCache. */
+    /** Explicitly store a non-null value in the cache. */
     @Synchronized
-    fun <T> getOrNull(key: String): T? {
-        @Suppress("UNCHECKED_CAST")
-        return cache.get(key) as? T
+    fun put(key: String, value: Any) {
+        cache.put(key, value)
     }
+
+    @PublishedApi
+    @Synchronized
+    internal fun getRaw(key: String): Any? = cache.get(key)
+
+    /** Return a cached value if present and matching [T], or null without inserting into LruCache. */
+    inline fun <reified T> getOrNull(key: String): T? = getRaw(key) as? T
 
     /** Remove a single key. */
     @Synchronized

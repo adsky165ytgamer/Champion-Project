@@ -21,7 +21,7 @@ android {
 
     defaultConfig {
         applicationId = "com.healthindia360.app"
-        minSdk = 30
+        minSdk = 26
         targetSdk = configuredTargetSdk
         versionCode = 1
         versionName = "1.0"
@@ -103,7 +103,6 @@ dependencies {
     implementation(project(":down-stack-core"))
     implementation(project(":down-optimizer"))
     implementation(project(":down-adaptive"))
-    implementation(project(":down-ai"))
 
     val composeBom = platform("androidx.compose:compose-bom:2024.09.00")
     implementation(composeBom)
@@ -132,6 +131,16 @@ dependencies {
 
     // Jetpack App Startup: consolidated, lazy ContentProvider initialisation.
     implementation("androidx.startup:startup-runtime:1.1.1")
+
+    // On-device GenAI Prompt API (AICore / Gemini Nano) with safe local fallback.
+    implementation("com.google.mlkit:genai-prompt:1.0.0-beta4")
+
+    // CameraX + ML Kit Text Recognition for on-device Medicine Strip OCR scanner.
+    implementation("androidx.camera:camera-core:1.4.1")
+    implementation("androidx.camera:camera-camera2:1.4.1")
+    implementation("androidx.camera:camera-lifecycle:1.4.1")
+    implementation("androidx.camera:camera-view:1.4.1")
+    implementation("com.google.mlkit:text-recognition:16.0.1")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
