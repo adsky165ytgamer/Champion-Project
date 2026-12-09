@@ -1,7 +1,6 @@
 package com.healthindia360.app.ui
 
 import android.app.Application
-import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.healthindia360.app.HealthIndia360App
@@ -12,6 +11,7 @@ import com.healthindia360.app.data.ExerciseDefaults
 import com.healthindia360.app.data.ExerciseEntry
 import com.healthindia360.app.data.ExerciseRepository
 import com.healthindia360.app.data.ExerciseType
+import com.healthindia360.app.data.InsightSource
 import com.healthindia360.app.data.InsightsReport
 import com.healthindia360.app.data.Repository
 import com.healthindia360.app.data.SleepDefaults
@@ -22,7 +22,6 @@ import com.healthindia360.app.data.TimeUtil
 import com.healthindia360.app.python.DeterministicInsightsEngine
 import com.healthindia360.app.python.InsightsBridge
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -67,8 +66,8 @@ data class InsightsUiState(
  *
  * Aggregates all 4 local repositories on [Dispatchers.IO], emits an immediate
  * deterministic baseline (launch 1 ready with zero learning wait), caches
- * derived results in [ViewCache], and opportunistically refines copy via
- * on-device ML Kit GenAI Prompt API when Project Down Stack gates permit.
+ * derived results in [ViewCache], and runs optional `:down-ai` / gated AICore
+ * refinement only when explicitly triggered (never eagerly on startup/onResume).
  */
 class InsightsViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -82,47 +81,8 @@ class InsightsViewModel(app: Application) : AndroidViewModel(app) {
 
     private var refreshJob: Job? = null
 
-    private var localRefreshJob: Job? = null
-
-    /** True while the Insights sheet/tab is on screen. Set by the UI; AI work is only started when visible. */
-    @Volatile
-    private var tabActive = false
-
     init {
-        // Hydrate deterministic score from local repositories immediately without touching ML Kit / AICore.
-        refreshLocal()
-    }
-
-    fun setTabActive(active: Boolean) {
-        tabActive = active
-    }
-
-    /** Called when the app returns to the foreground: always sync local repos, and run AI only if looking at Insights. */
-    fun onAppResumed() {
-        refreshLocal()
-        if (tabActive) refresh()
-    }
-
-    /**
-     * Fast local-only aggregation of the 4 tracker repositories.
-     * Never touches ML Kit / AICore; keeps the top 360° Pulse Ring and center Bento tile synced live.
-     */
-    fun refreshLocal() {
-        localRefreshJob?.cancel()
-        localRefreshJob = viewModelScope.launch {
-            val (snapshot, sevenDay, baseReport) = withContext(Dispatchers.IO) {
-                val (snap, history) = buildSnapshotAndHistory()
-                val report = InsightsBridge.computeBaseReport(snap)
-                Triple(snap, history, report)
-            }
-            _state.update { current ->
-                current.copy(
-                    report = baseReport,
-                    snapshot = snapshot,
-                    sevenDayBalance = sevenDay
-                )
-            }
-        }
+        refresh(allowAiRefinement = false)
     }
 
     fun forceRefresh() {
@@ -132,40 +92,18 @@ class InsightsViewModel(app: Application) : AndroidViewModel(app) {
                 ViewCache.clear()
                 InsightsBridge.clearPythonCache()
             }
-            loadInsights()
+            loadInsights(allowAiRefinement = true)
         }
     }
 
-    fun refresh() {
+    fun refresh(allowAiRefinement: Boolean = false) {
         refreshJob?.cancel()
         refreshJob = viewModelScope.launch {
-            loadInsights()
+            loadInsights(allowAiRefinement = allowAiRefinement)
         }
     }
 
-    private suspend fun loadInsights() {
-        try {
-            loadInsightsSafely()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Throwable) {
-            // Insights must never take down the process because a persisted tracker
-            // record, Python bridge, or optional AI runtime is unavailable. Keep the
-            // screen useful with a deterministic local report instead.
-            Log.e(TAG, "Insights refresh failed; using local fallback", error)
-            val fallback = InsightsUiState.emptySnapshot()
-            _state.update {
-                it.copy(
-                    report = DeterministicInsightsEngine.compute(fallback),
-                    snapshot = fallback,
-                    sevenDayBalance = emptyList(),
-                    isRefreshing = false
-                )
-            }
-        }
-    }
-
-    private suspend fun loadInsightsSafely() {
+    private suspend fun loadInsights(allowAiRefinement: Boolean) {
         _state.update { it.copy(isRefreshing = true) }
 
         val (snapshot, sevenDay) = withContext(Dispatchers.IO) {
@@ -177,7 +115,7 @@ class InsightsViewModel(app: Application) : AndroidViewModel(app) {
             ViewCache.getOrNull<InsightsReport>(cacheKey)
         }
 
-        if (cachedReport != null) {
+        if (cachedReport != null && (!allowAiRefinement || cachedReport.source == InsightSource.ON_DEVICE_AI)) {
             _state.update {
                 it.copy(
                     report = cachedReport,
@@ -189,22 +127,36 @@ class InsightsViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
 
-        // Immediate deterministic baseline off-main so UI never waits for AICore
-        val baseReport = withContext(Dispatchers.IO) {
-            InsightsBridge.computeBaseReport(snapshot)
+        // Immediate deterministic baseline off-main so UI never waits for runtime AI
+        val baseReport = cachedReport ?: withContext(Dispatchers.IO) {
+            InsightsBridge.computeBaseReport(snapshot).also { computed ->
+                ViewCache.put(cacheKey, computed)
+            }
         }
         _state.update {
             it.copy(
                 report = baseReport,
                 snapshot = snapshot,
-                sevenDayBalance = sevenDay
+                sevenDayBalance = sevenDay,
+                isRefreshing = allowAiRefinement
             )
         }
 
+        if (!allowAiRefinement) {
+            return
+        }
+
         val app = getApplication<Application>()
-        val optimizer = (app as? HealthIndia360App)?.downOptimizer
+        val healthApp = app as? HealthIndia360App
         val finalReport = withContext(Dispatchers.IO) {
-            InsightsBridge.generateInsights(app, snapshot, optimizer, baseReport).also { result ->
+            InsightsBridge.generateInsights(
+                context = app,
+                snapshot = snapshot,
+                optimizer = healthApp?.downOptimizer,
+                aiPipeline = healthApp?.downAiPipeline,
+                aiPool = healthApp?.downAiPool,
+                allowAiRefinement = true
+            ).also { result ->
                 ViewCache.put(cacheKey, result)
             }
         }
@@ -299,10 +251,7 @@ class InsightsViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         super.onCleared()
-        InsightsBridge.close()
-    }
-
-    private companion object {
-        const val TAG = "InsightsViewModel"
+        val healthApp = getApplication<Application>() as? HealthIndia360App
+        InsightsBridge.close(healthApp?.downAiPool)
     }
 }

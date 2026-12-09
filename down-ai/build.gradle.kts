@@ -17,6 +17,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
@@ -25,19 +29,11 @@ android {
     }
 }
 
-kotlin {
-    compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
-        freeCompilerArgs.add("-Xskip-metadata-version-check")
-    }
-}
-
 dependencies {
     api(project(":down-stack-core"))
     api(project(":down-optimizer"))
     api(project(":down-adaptive"))
-
-    api(libs.litertlm.android)
+    api(libs.mediapipe.tasks.genai)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)

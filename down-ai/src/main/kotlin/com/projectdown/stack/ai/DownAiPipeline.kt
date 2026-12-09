@@ -1,11 +1,9 @@
 package com.projectdown.stack.ai
 
 import com.projectdown.stack.adaptive.PreflightReport
-import com.projectdown.stack.core.DownRuntimeFallbackGuard
 import com.projectdown.stack.optimizer.LiteRtAcceleratorMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 
@@ -31,8 +29,7 @@ sealed class AiStreamEvent {
 
 class DownAiSession(
     val appId: String,
-    private val handle: SharedAiHandle,
-    private val systemInstruction: String? = null
+    private val handle: SharedAiHandle
 ) : AutoCloseable {
     private val history = mutableListOf<String>()
 
@@ -53,17 +50,11 @@ class DownAiSession(
         )
 
         var chunkCount = 0
-        val streamResult = DownRuntimeFallbackGuard.guardResult {
-            handle.withExclusiveAccess { model ->
-                model.streamText(prompt, config, systemInstruction).collect { token ->
-                    chunkCount++
-                    emit(AiStreamEvent.Token(token))
-                }
+        handle.withExclusiveAccess { model ->
+            model.streamText(prompt, config).collect { token ->
+                chunkCount++
+                emit(AiStreamEvent.Token(token))
             }
-        }
-        streamResult.onFailure { err ->
-            emit(AiStreamEvent.Rejected(err.message ?: "LiteRT-LM inference failed safely"))
-            return@flow
         }
 
         history += prompt
@@ -89,11 +80,10 @@ class DownAiPipeline(private val pool: DownSharedAiPool) {
         capability: AiCapability,
         preferredSpec: DownAiModelSpec,
         preflight: PreflightReport,
-        sharingPolicy: AiSharingPolicy = AiSharingPolicy.SHARE_BY_CAPABILITY,
-        systemInstruction: String? = null
+        sharingPolicy: AiSharingPolicy = AiSharingPolicy.SHARE_BY_CAPABILITY
     ): Result<DownAiSession> =
         pool.acquire(appId, capability, preferredSpec, preflight, sharingPolicy)
-            .map { handle -> DownAiSession(appId, handle, systemInstruction) }
+            .map { handle -> DownAiSession(appId, handle) }
 
     fun streamOnce(
         appId: String,
@@ -102,18 +92,15 @@ class DownAiPipeline(private val pool: DownSharedAiPool) {
         preflight: PreflightReport,
         prompt: String,
         config: AiInferenceConfig = AiInferenceConfig(),
-        sharingPolicy: AiSharingPolicy = AiSharingPolicy.SHARE_BY_CAPABILITY,
-        systemInstruction: String? = null
+        sharingPolicy: AiSharingPolicy = AiSharingPolicy.SHARE_BY_CAPABILITY
     ): Flow<AiStreamEvent> = flow {
         val handle = pool.acquire(appId, capability, preferredSpec, preflight, sharingPolicy)
             .getOrElse { err ->
                 emit(AiStreamEvent.Rejected(err.message ?: "Model acquisition failed"))
                 return@flow
             }
-        DownAiSession(appId, handle, systemInstruction).use { session ->
+        DownAiSession(appId, handle).use { session ->
             session.stream(prompt, config).collect { emit(it) }
         }
-    }.catch { err ->
-        emit(AiStreamEvent.Rejected(err.message ?: "Stream terminated safely"))
     }.flowOn(Dispatchers.Default)
 }

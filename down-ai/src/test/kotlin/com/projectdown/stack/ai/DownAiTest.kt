@@ -5,9 +5,9 @@ import android.os.PowerManager
 import com.projectdown.stack.adaptive.HardwareTelemetry
 import com.projectdown.stack.adaptive.PreflightReport
 import com.projectdown.stack.adaptive.SystemFeaturesReport
+import com.projectdown.stack.core.PlayServicesStatus
 import com.projectdown.stack.optimizer.DownOptimizer
 import com.projectdown.stack.optimizer.LiteRtAcceleratorMode
-import com.projectdown.stack.core.PlayServicesStatus
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
@@ -20,6 +20,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.io.FileNotFoundException
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
@@ -29,9 +30,9 @@ class DownAiTest {
     private class FakeManagedModel(
         override val spec: DownAiModelSpec,
         override val accelerator: LiteRtAcceleratorMode
-        ) : ManagedAiModel {
+    ) : ManagedAiModel {
         var closed = false
-        override fun streamText(prompt: String, config: AiInferenceConfig, systemInstruction: String?): Flow<String> =
+        override fun streamText(prompt: String, config: AiInferenceConfig): Flow<String> =
             flowOf("tok1:", prompt)
         override fun close() {
             closed = true
@@ -67,8 +68,8 @@ class DownAiTest {
             Result.success(FakeManagedModel(spec, mode).also { createdModels += it })
         }
 
-        val specA = DownAiModelSpec("gemma-3n-e2b", "/data/local/tmp/gemma.litertlm", setOf(AiCapability.TEXT_GENERATION, AiCapability.SUMMARIZATION))
-        val specB = DownAiModelSpec("other-summarizer", "/data/local/tmp/other.litertlm", setOf(AiCapability.SUMMARIZATION))
+        val specA = DownAiModelSpec("gemma-3n-e2b", "/data/local/tmp/gemma.task", setOf(AiCapability.TEXT_GENERATION, AiCapability.SUMMARIZATION))
+        val specB = DownAiModelSpec("other-summarizer", "/data/local/tmp/other.task", setOf(AiCapability.SUMMARIZATION))
         val preflight = fakePreflight(8192L)
 
         val handleA = pool.acquire("app.notes", AiCapability.SUMMARIZATION, specA, preflight).getOrThrow()
@@ -96,20 +97,20 @@ class DownAiTest {
         val pool = DownSharedAiPool(ctx, optimizer) { spec, mode ->
             Result.success(FakeManagedModel(spec, mode))
         }
-        val heavyModel = DownAiModelSpec("gemma-4b", "/data/local/tmp/4b.litertlm", setOf(AiCapability.TEXT_GENERATION), minDeviceRamMb = 8192L)
+        val heavyModel = DownAiModelSpec("gemma-4b", "/data/local/tmp/4b.task", setOf(AiCapability.TEXT_GENERATION), minDeviceRamMb = 8192L)
         val result = pool.acquire("app.notes", AiCapability.TEXT_GENERATION, heavyModel, fakePreflight(4096L))
         assertTrue(result.isFailure)
     }
 
     @Test
-    fun `missing model file returns clean validation failure`() {
+    fun `missing model file returns clean FileNotFoundException failure`() {
         val ctx = RuntimeEnvironment.getApplication()
         val optimizer = DownOptimizer(ctx)
         val pool = DownSharedAiPool(ctx, optimizer)
-        val missingSpec = DownAiModelSpec("missing", "/nonexistent/model.litertlm", setOf(AiCapability.TEXT_GENERATION))
+        val missingSpec = DownAiModelSpec("missing", "/nonexistent/model.task", setOf(AiCapability.TEXT_GENERATION))
         val result = pool.acquire("app.notes", AiCapability.TEXT_GENERATION, missingSpec, fakePreflight())
         assertTrue(result.isFailure)
-        assertTrue(result.exceptionOrNull()?.message?.contains("does not exist") == true)
+        assertTrue(result.exceptionOrNull() is FileNotFoundException)
     }
 
     @Test
@@ -120,7 +121,7 @@ class DownAiTest {
             Result.success(FakeManagedModel(spec, mode))
         }
         val pipeline = DownAiPipeline(pool)
-        val spec = DownAiModelSpec("gemma-1b", "/data/local/tmp/1b.litertlm", setOf(AiCapability.SUMMARIZATION))
+        val spec = DownAiModelSpec("gemma-1b", "/data/local/tmp/1b.task", setOf(AiCapability.SUMMARIZATION))
         val events = pipeline.streamOnce("app.notes", AiCapability.SUMMARIZATION, spec, fakePreflight(), "hello").toList()
 
         assertTrue(events.first() is AiStreamEvent.Started)

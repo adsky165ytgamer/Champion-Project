@@ -1,18 +1,18 @@
-*.iml
-.gradle
-.kotlin
-/local.properties
-/.idea/caches
-/.idea/libraries
-/.idea/modules.xml
-/.idea/workspace.xml
-/.idea/navEditor.xml
-/.idea/assetWizardSettings.xml
-.DS_Store
-/build
-/captures
-.externalNativeBuild
-.cxx
+# Android/Gradle
+.gradle/
+**/.gradle/
+build/
+**/build/
 local.properties
-.env
-debug.keystore
+*.iml
+.idea/
+
+# Generated APKs and reports
+*.apk
+!APK/*.apk
+*.aab
+*.log
+
+# OS/editor files
+.DS_Store
+Thumbs.db

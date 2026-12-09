@@ -13,8 +13,7 @@ class DownStackServices(
     val permissions: PermissionBridge,
     val workScheduler: DownWorkScheduler,
     val network: DownNetworkClient,
-    val platformServices: DownPlatformServices,
-    val aiQuotaManager: AiQuotaManager
+    val platformServices: DownPlatformServices
 )
 
 class DownStackInitializer : Initializer<DownStackServices> {
@@ -26,8 +25,7 @@ class DownStackInitializer : Initializer<DownStackServices> {
             permissions = PermissionBridge(appContext),
             workScheduler = DownWorkScheduler(appContext),
             network = DownNetworkClient(appContext.cacheDir),
-            platformServices = DownPlatformServices(appContext),
-            aiQuotaManager = AiQuotaManager(appContext)
+            platformServices = DownPlatformServices(appContext)
         )
     }
 

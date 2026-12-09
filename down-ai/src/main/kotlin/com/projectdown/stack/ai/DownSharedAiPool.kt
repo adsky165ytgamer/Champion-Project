@@ -1,160 +1,107 @@
 package com.projectdown.stack.ai
 
 import android.content.Context
-import com.google.ai.edge.litertlm.Backend
-import com.google.ai.edge.litertlm.Contents
-import com.google.ai.edge.litertlm.Conversation
-import com.google.ai.edge.litertlm.ConversationConfig
-import com.google.ai.edge.litertlm.Engine
-import com.google.ai.edge.litertlm.EngineConfig
-import com.google.ai.edge.litertlm.LogSeverity
-import com.google.ai.edge.litertlm.SamplerConfig
+import com.google.mediapipe.tasks.genai.llminference.LlmInference
+import com.google.mediapipe.tasks.genai.llminference.LlmInferenceSession
+import com.google.mediapipe.tasks.genai.llminference.ProgressListener
 import com.projectdown.stack.adaptive.PreflightReport
-import com.projectdown.stack.core.AiQuotaManager
-import com.projectdown.stack.core.DownRuntimeFallbackGuard
-import com.projectdown.stack.core.ModelOptimizationFramework
 import com.projectdown.stack.optimizer.DownOptimizer
 import com.projectdown.stack.optimizer.LiteRtAcceleratorMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileNotFoundException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 interface ManagedAiModel : AutoCloseable {
     val spec: DownAiModelSpec
     val accelerator: LiteRtAcceleratorMode
-    fun streamText(
-        prompt: String,
-        config: AiInferenceConfig = AiInferenceConfig(),
-        systemInstruction: String? = null
-    ): Flow<String>
+    fun streamText(prompt: String, config: AiInferenceConfig = AiInferenceConfig()): Flow<String>
 }
 
 /**
- * Native Android LiteRT-LM execution layer (`com.google.ai.edge.litertlm.Engine`).
- *
- * - Runs on the fastest safe unit (`Backend.GPU()` -> `Backend.CPU()` automatic fallback).
- * - Owns [Engine] and [Conversation] on a single-thread dispatcher per LiteRT-LM mandate.
- * - Never calls `close()` if `initialize()` threw, and guards every native call via
- *   [DownRuntimeFallbackGuard] so incompatible models or GPU driver errors never crash the app.
+ * Production on-device LLM execution layer backed by MediaPipe [LlmInference] and
+ * [LlmInferenceSession]. The heavy [LlmInference] weights live once in [DownSharedAiPool],
+ * while each query opens an isolated [LlmInferenceSession] with real token streaming.
  */
-internal class LiteRtLmManagedModel(
+internal class MediaPipeManagedModel(
     override val spec: DownAiModelSpec,
     override val accelerator: LiteRtAcceleratorMode,
-    private val engine: Engine
+    private val llmInference: LlmInference
 ) : ManagedAiModel {
 
-    override fun streamText(
-        prompt: String,
-        config: AiInferenceConfig,
-        systemInstruction: String?
-    ): Flow<String> = flow {
-        var conversation: Conversation? = null
-        try {
-            conversation = withContext(ENGINE_DISPATCHER) {
-                val convConfig = ConversationConfig(
-                    systemInstruction = systemInstruction?.takeIf { it.isNotBlank() }?.let { Contents.of(it) },
-                    samplerConfig = SamplerConfig(
-                        topK = config.topK.coerceAtMost(spec.maxTopK),
-                        topP = config.topP.toDouble(),
-                        temperature = config.temperature.toDouble()
-                    )
-                )
-                engine.createConversation(convConfig)
+    override fun streamText(prompt: String, config: AiInferenceConfig): Flow<String> = callbackFlow {
+        val sessionOptions = LlmInferenceSession.LlmInferenceSessionOptions.builder()
+            .setTopK(config.topK.coerceAtMost(spec.maxTopK))
+            .setTopP(config.topP)
+            .setTemperature(config.temperature)
+            .build()
+
+        val session = LlmInferenceSession.createFromOptions(llmInference, sessionOptions)
+        session.addQueryChunk(prompt)
+
+        val listener = ProgressListener<String> { partialResult, done ->
+            if (partialResult.isNotEmpty()) {
+                trySend(partialResult)
             }
-            conversation.sendMessageAsync(prompt)
-                .catch { err -> throw err }
-                .collect { msg ->
-                    val chunk = msg.toString()
-                    if (chunk.isNotEmpty()) {
-                        emit(chunk)
-                    }
-                }
-        } finally {
-            conversation?.let { active ->
-                withContext(ENGINE_DISPATCHER) {
-                    runCatching { active.close() }
-                }
+            if (done) {
+                close()
             }
         }
-    }.flowOn(ENGINE_DISPATCHER)
+
+        val future = session.generateResponseAsync(listener)
+        future.addListener(
+            {
+                runCatching { future.get() }.onFailure { err -> close(err) }
+            },
+            callbackExecutor
+        )
+
+        awaitClose {
+            runCatching { session.cancelGenerateResponseAsync() }
+            runCatching { session.close() }
+        }
+    }
 
     override fun close() {
-        runCatching { engine.close() }
+        llmInference.close()
     }
 
     companion object {
-        private val ENGINE_EXECUTOR = Executors.newSingleThreadExecutor { runnable ->
-            Thread(runnable, "litertlm-owner").apply { isDaemon = true }
+        private val callbackExecutor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "down-ai-callback").apply { isDaemon = true }
         }
-        val ENGINE_DISPATCHER = ENGINE_EXECUTOR.asCoroutineDispatcher()
 
         fun load(
             context: Context,
             spec: DownAiModelSpec,
-            mode: LiteRtAcceleratorMode,
-            maxTokensOverride: Int? = null,
-            enableDiskCache: Boolean = true
-        ): Result<ManagedAiModel> = DownRuntimeFallbackGuard.guardResult {
-            val validation = DownRuntimeFallbackGuard.validateLiteRtLmModel(spec.modelPath)
-            if (!validation.isCompatible) {
-                throw IllegalArgumentException(validation.reason)
-            }
-
+            mode: LiteRtAcceleratorMode
+        ): Result<ManagedAiModel> = runCatching {
             val file = File(spec.modelPath)
-            val appCtx = context.applicationContext
-            val cacheDirPath = if (enableDiskCache) {
-                File(appCtx.cacheDir, "litertlm_cache").apply { mkdirs() }.absolutePath
-            } else {
-                null
+            if (!file.exists() || !file.isFile || file.length() <= 0L) {
+                throw FileNotFoundException("Model file not found on disk: ${spec.modelPath}")
             }
-
-            runCatching { Engine.setNativeMinLogSeverity(LogSeverity.ERROR) }
-
-            val preferredBackends: List<Pair<Backend, LiteRtAcceleratorMode>> = when (mode) {
-                LiteRtAcceleratorMode.CPU -> listOf(Backend.CPU() to LiteRtAcceleratorMode.CPU)
+            val backend = when (mode) {
+                LiteRtAcceleratorMode.CPU -> LlmInference.Backend.CPU
                 LiteRtAcceleratorMode.GPU,
-                LiteRtAcceleratorMode.NPU -> listOf(
-                    Backend.GPU() to LiteRtAcceleratorMode.GPU,
-                    Backend.CPU() to LiteRtAcceleratorMode.CPU
-                )
+                LiteRtAcceleratorMode.NPU -> LlmInference.Backend.GPU
             }
-
-            val resolvedMaxTokens = (maxTokensOverride ?: spec.maxTokens).coerceIn(256, 4096)
-            var lastError: Throwable? = null
-
-            for ((backend, resolvedMode) in preferredBackends) {
-                val attempt = DownRuntimeFallbackGuard.guardResult {
-                    val engineConfig = EngineConfig(
-                        modelPath = file.absolutePath,
-                        backend = backend,
-                        maxNumTokens = resolvedMaxTokens,
-                        cacheDir = cacheDirPath
-                    )
-                    val engine = Engine(engineConfig)
-                    try {
-                        engine.initialize()
-                    } catch (t: Throwable) {
-                        // Mandate: never call close() on an engine whose initialize() threw
-                        throw t
-                    }
-                    LiteRtLmManagedModel(spec.copy(maxTokens = resolvedMaxTokens), resolvedMode, engine)
-                }
-                if (attempt.isSuccess) return attempt
-                lastError = attempt.exceptionOrNull()
-            }
-            throw (lastError ?: IllegalStateException("Failed to initialize LiteRT-LM Engine"))
+            val options = LlmInference.LlmInferenceOptions.builder()
+                .setModelPath(file.absolutePath)
+                .setMaxTokens(spec.maxTokens)
+                .setMaxTopK(spec.maxTopK)
+                .setPreferredBackend(backend)
+                .build()
+            val engine = LlmInference.createFromOptions(context.applicationContext, options)
+            MediaPipeManagedModel(spec, mode, engine)
         }
     }
 }
@@ -195,16 +142,13 @@ class SharedAiHandle internal constructor(
 }
 
 /**
- * Reference-counted, capability-coalescing on-device AI pool backed by native LiteRT-LM.
- * Enforces Part 1 [AiQuotaManager], [ModelOptimizationFramework], [DownRuntimeFallbackGuard],
- * and Part 2 [DownOptimizer] memory pressure restrictions.
+ * Reference-counted, capability-coalescing on-device AI pool backed by MediaPipe [LlmInference].
  */
 class DownSharedAiPool(
     context: Context,
     private val optimizer: DownOptimizer,
-    private val quotaManager: AiQuotaManager = AiQuotaManager(context.applicationContext),
     private val modelLoader: (DownAiModelSpec, LiteRtAcceleratorMode) -> Result<ManagedAiModel> =
-        { spec, mode -> LiteRtLmManagedModel.load(context.applicationContext, spec, mode) }
+        { spec, mode -> MediaPipeManagedModel.load(context.applicationContext, spec, mode) }
 ) {
     private data class PoolEntry(
         val key: String,
@@ -236,16 +180,8 @@ class DownSharedAiPool(
         preflight: PreflightReport,
         sharingPolicy: AiSharingPolicy = AiSharingPolicy.SHARE_BY_CAPABILITY
     ): Result<SharedAiHandle> = synchronized(poolLock) {
-        val pressure = optimizer.refreshMemoryPressure()
-        if (pressure.shouldEvictIdleAssets) {
+        if (optimizer.resourcePressure.value.shouldEvictIdleAssets) {
             evictUnused()
-        }
-
-        val quotaDecision = quotaManager.checkAndConsume(appId, preferredSpec.maxTokens / 2)
-        if (!quotaDecision.allowed) {
-            return@synchronized Result.failure(
-                IllegalStateException(quotaDecision.reason ?: "AI quota limit reached")
-            )
         }
 
         if (sharingPolicy == AiSharingPolicy.SHARE_BY_CAPABILITY) {
@@ -268,14 +204,6 @@ class DownSharedAiPool(
             }
         }
 
-        if (pressure.shouldBlockNewModelLoads) {
-            return@synchronized Result.failure(
-                IllegalStateException(
-                    "Memory pressure is ${pressure.level} (${pressure.availableRamMb} MB free); blocking heavy AI load to keep app stable."
-                )
-            )
-        }
-
         val deviceRamMb = preflight.telemetry.totalRamMb
         if (deviceRamMb > 0L && deviceRamMb < preferredSpec.minDeviceRamMb) {
             return@synchronized Result.failure(
@@ -285,36 +213,15 @@ class DownSharedAiPool(
             )
         }
 
-        val optPlan = ModelOptimizationFramework.buildPlan(
-            totalRamMb = preflight.telemetry.totalRamMb,
-            availableRamMb = pressure.availableRamMb,
-            isLowRamDevice = preflight.telemetry.isLowRamDevice,
-            thermalStatus = preflight.telemetry.thermalStatus,
-            cpuCores = preflight.telemetry.cpuCores
-        )
-
-        val configuredMode = optimizer.config.value.liteRtAccelerator
-        val effectiveMode = if (pressure.shouldDowngradeGpuToCpu || !optPlan.allowGpu) {
-            LiteRtAcceleratorMode.CPU
-        } else {
-            configuredMode
-        }
-
-        val tunedSpec = preferredSpec.copy(
-            maxTokens = minOf(preferredSpec.maxTokens, optPlan.contextWindowTokens, optimizer.config.value.maxModelContextTokens),
-            maxTopK = minOf(preferredSpec.maxTopK, optPlan.maxTopK)
-        )
-
+        val mode = optimizer.config.value.liteRtAccelerator
         val key = when (sharingPolicy) {
-            AiSharingPolicy.ISOLATED_PRIVATE -> "private:${appId}:${tunedSpec.modelId}@$effectiveMode:${System.nanoTime()}"
+            AiSharingPolicy.ISOLATED_PRIVATE -> "private:${appId}:${preferredSpec.modelId}@$mode:${System.nanoTime()}"
             AiSharingPolicy.SHARE_BY_CAPABILITY,
-            AiSharingPolicy.PIN_EXACT_MODEL -> "${tunedSpec.modelId}@$effectiveMode"
+            AiSharingPolicy.PIN_EXACT_MODEL -> "${preferredSpec.modelId}@$mode"
         }
 
         val entry = entries[key] ?: run {
-            val loaded = modelLoader(tunedSpec, effectiveMode).getOrElse {
-                return@synchronized Result.failure(it)
-            }
+            val loaded = modelLoader(preferredSpec, mode).getOrElse { return@synchronized Result.failure(it) }
             PoolEntry(
                 key = key,
                 model = loaded,

@@ -22,29 +22,27 @@ object ViewCache {
             ((key.length + value.toString().length) * 4).coerceAtLeast(1)
     }
 
-    /** Fetch a cached value, computing it via [block] if absent or stale. */
-    @Synchronized
-    fun <T> getOrCompute(key: String, block: () -> T): T {
-        cache.get(key)?.let { @Suppress("UNCHECKED_CAST") return it as T }
-        val value = block()
-        if (value != null) {
-            cache.put(key, value)
-        }
-        return value
-    }
-
-    /** Explicitly store a non-null value in the cache. */
+    /** Explicitly store a value under [key]. */
     @Synchronized
     fun put(key: String, value: Any) {
         cache.put(key, value)
     }
 
-    @PublishedApi
+    /** Fetch a cached value, computing it via [block] if absent or stale. */
     @Synchronized
-    internal fun getRaw(key: String): Any? = cache.get(key)
+    fun <T : Any> getOrCompute(key: String, block: () -> T): T {
+        cache.get(key)?.let { @Suppress("UNCHECKED_CAST") return it as T }
+        val value = block()
+        cache.put(key, value)
+        return value
+    }
 
     /** Return a cached value if present and matching [T], or null without inserting into LruCache. */
-    inline fun <reified T> getOrNull(key: String): T? = getRaw(key) as? T
+    @Synchronized
+    fun getRaw(key: String): Any? = cache.get(key)
+
+    /** Return a cached value if present and matching [T], or null without inserting into LruCache. */
+    inline fun <reified T : Any> getOrNull(key: String): T? = getRaw(key) as? T
 
     /** Remove a single key. */
     @Synchronized
