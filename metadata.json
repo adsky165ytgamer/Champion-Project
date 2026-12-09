@@ -1,6 +1,6 @@
 {
   "name": "HealthIndia360",
-  "description": "A Material 3 Expressive Android health tracker for water intake, steps, exercise, and sleep.",
+  "description": "Offline-first 360-degree wellness tracker with on-device Project Down AI insights",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

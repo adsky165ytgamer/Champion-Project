@@ -11,6 +11,7 @@ import com.google.mlkit.genai.prompt.GenerativeModel
 import com.google.mlkit.genai.prompt.SystemInstruction
 import com.google.mlkit.genai.prompt.TextPart
 import com.google.mlkit.genai.prompt.generateContentRequest
+import com.healthindia360.app.HealthIndia360App
 import com.healthindia360.app.data.DailyWellnessSnapshot
 import com.healthindia360.app.data.InsightRecommendation
 import com.healthindia360.app.data.InsightSource
@@ -21,12 +22,20 @@ import com.healthindia360.app.data.WellnessPillar
 import com.projectdown.stack.adaptive.DeviceProfileEngine
 import com.projectdown.stack.adaptive.DeviceTier
 import com.projectdown.stack.adaptive.PreflightSystemScanner
+import com.projectdown.stack.ai.AiCapability
+import com.projectdown.stack.ai.AiInferenceConfig
+import com.projectdown.stack.ai.AiSharingPolicy
+import com.projectdown.stack.ai.AiStreamEvent
+import com.projectdown.stack.ai.DownAiModelSpec
+import com.projectdown.stack.ai.DownAiPipeline
+import com.projectdown.stack.ai.DownAiPreflight
 import com.projectdown.stack.core.DownPlatformServices
 import com.projectdown.stack.optimizer.DownOptimizer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
@@ -277,14 +286,24 @@ object InsightsBridge {
 
     private const val AI_STATUS_TIMEOUT_MS = 1_500L
     private const val AI_GENERATE_TIMEOUT_MS = 4_000L
+    private const val DOWN_AI_GENERATE_TIMEOUT_MS = 15_000L
     private const val AI_BACKOFF_MS = 5 * 60_000L
     private val AICORE_PACKAGES = listOf("com.google.android.aicore", "com.samsung.android.aicore")
+    private val PREFERRED_MODEL_FILENAMES = listOf(
+        "gemma-3-270m-it-int8.litertlm",
+        "gemma3-1b-it-int4.litertlm",
+        "gemma3-1b-int4.litertlm",
+        "gemma-3n-e2b-it-int4.litertlm"
+    )
 
     @Volatile
     private var aiClient: GenerativeModel? = null
 
     @Volatile
-    private var backoffUntilMs: Long = 0L
+    private var aicoreBackoffUntilMs: Long = 0L
+
+    @Volatile
+    private var downAiBackoffUntilMs: Long = 0L
 
     private fun module() = Python.getInstance().getModule("insights")
     private fun jsonModule() = Python.getInstance().getModule("json")
@@ -327,13 +346,14 @@ object InsightsBridge {
     }
 
     /**
-     * Returns the deterministic report immediately whenever on-device AI is not usable, and only
-     * refines the copy with ML Kit GenAI (Gemini Nano via AICore) when EVERY gate passes.
+     * Three-tier on-device AI refinement with guaranteed deterministic fallback:
+     * 1. Primary: Local `.litertlm` model in `filesDir/models/` executed off the main thread via
+     *    [DownSharedAiPool] / [DownAiPipeline] (native LiteRT-LM `Engine`) when disk, RAM,
+     *    and thermal preflight checks pass.
+     * 2. Secondary: ML Kit GenAI (Gemini Nano via AICore) on supported Android 14+ devices.
+     * 3. Instant Safe Fallback: [base] (`insights.py` or [DeterministicInsightsEngine]).
      *
-     * Nothing from `com.google.mlkit.genai` is touched (no `Generation.getClient()`, no
-     * `checkStatus()`) unless the OS is Android 14+ and an AICore package is installed. Any failure
-     * closes the client, starts a back-off and falls back to [base]; this function never throws
-     * (except for coroutine cancellation).
+     * Never throws (except coroutine cancellation), hangs, or blocks the UI thread.
      */
     suspend fun generateInsights(
         context: Context,
@@ -341,17 +361,172 @@ object InsightsBridge {
         optimizer: DownOptimizer?,
         base: InsightsReport = computeBaseReport(snapshot)
     ): InsightsReport {
-        if (!shouldAttemptOnDeviceAi(context, optimizer)) return base
+        val appContext = context.applicationContext
+
+        // Primary path: local .litertlm model via Project Down SharedAiPool / DownAiPipeline
+        val downAiResult = try {
+            refineWithDownAiPool(appContext, snapshot, optimizer, base)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            downAiBackoffUntilMs = System.currentTimeMillis() + AI_BACKOFF_MS
+            null
+        }
+        if (downAiResult != null) return downAiResult
+
+        // Secondary path: AICore / ML Kit GenAI Prompt API
+        if (!shouldAttemptOnDeviceAi(appContext, optimizer)) return base
         return try {
             refineWithOnDeviceAi(snapshot, base) ?: base
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
             // Includes GenAiException (BUSY, quota, background block, ...) and any linkage error.
-            backoffUntilMs = System.currentTimeMillis() + AI_BACKOFF_MS
+            aicoreBackoffUntilMs = System.currentTimeMillis() + AI_BACKOFF_MS
             discardAiClient()
             base
         }
+    }
+
+    private suspend fun refineWithDownAiPool(
+        appContext: Context,
+        snapshot: DailyWellnessSnapshot,
+        optimizer: DownOptimizer?,
+        base: InsightsReport
+    ): InsightsReport? {
+        if (System.currentTimeMillis() < downAiBackoffUntilMs) return null
+        val modelFile = findLocalLiteRtLmModel(appContext) ?: return null
+
+        val app = appContext as? HealthIndia360App
+        val resolvedOptimizer = optimizer ?: app?.downOptimizer ?: DownOptimizer(appContext)
+        val pool = app?.downSharedAiPool ?: return null
+        val pipeline = app.downAiPipeline
+
+        val power = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        if (power?.isPowerSaveMode == true) return null
+
+        val platformServices = DownPlatformServices(appContext)
+        val preflightReport = PreflightSystemScanner(appContext, platformServices).scan()
+        val tuningDecision = DeviceProfileEngine().classifyAndTune(preflightReport, resolvedOptimizer)
+        val aiPreflight = DownAiPreflight().inspect(preflightReport, tuningDecision, pool)
+        if (!aiPreflight.isUniversalOnDeviceReady) return null
+
+        val spec = buildModelSpec(modelFile)
+        val prompt = buildDownAiPrompt(snapshot, base)
+        val buffer = StringBuilder()
+        var rejected = false
+        var completed = false
+
+        val collected = withTimeoutOrNull(DOWN_AI_GENERATE_TIMEOUT_MS) {
+            pipeline.streamOnce(
+                appId = appContext.packageName,
+                capability = AiCapability.SUMMARIZATION,
+                preferredSpec = spec,
+                preflight = preflightReport,
+                prompt = prompt,
+                config = AiInferenceConfig(
+                    topK = 32.coerceAtMost(spec.maxTopK),
+                    topP = 0.9f,
+                    temperature = 0.35f
+                ),
+                sharingPolicy = AiSharingPolicy.SHARE_BY_CAPABILITY
+            ).collect { event ->
+                when (event) {
+                    is AiStreamEvent.Started -> Unit
+                    is AiStreamEvent.Token -> buffer.append(event.text)
+                    is AiStreamEvent.Completed -> completed = true
+                    is AiStreamEvent.Rejected -> rejected = true
+                }
+            }
+            true
+        } ?: false
+
+        if (!collected || rejected) {
+            downAiBackoffUntilMs = System.currentTimeMillis() + AI_BACKOFF_MS
+            return null
+        }
+
+        val rawText = buffer.toString()
+        if (!completed && rawText.isBlank()) return null
+
+        val refined = applyAiRefinement(base, rawText)
+        return if (refined.source == InsightSource.ON_DEVICE_AI) refined else null
+    }
+
+    private fun findLocalLiteRtLmModel(context: Context): File? {
+        val candidateDirs = listOfNotNull(
+            File(context.filesDir, "models"),
+            context.getExternalFilesDir("models")
+        )
+        for (dir in candidateDirs) {
+            if (!dir.exists() || !dir.isDirectory) continue
+            for (preferredName in PREFERRED_MODEL_FILENAMES) {
+                val exact = File(dir, preferredName)
+                if (exact.exists() && exact.isFile && exact.length() > 0L) {
+                    return exact
+                }
+            }
+            val anyLiteRtLm = dir.listFiles { file ->
+                file.isFile &&
+                    file.length() > 0L &&
+                    file.name.endsWith(".litertlm", ignoreCase = true)
+            }?.minByOrNull { it.length() }
+            if (anyLiteRtLm != null) return anyLiteRtLm
+        }
+        return null
+    }
+
+    private fun buildModelSpec(modelFile: File): DownAiModelSpec {
+        val lowerName = modelFile.name.lowercase(Locale.US)
+        val is270m = "270m" in lowerName
+        val is1b = "1b" in lowerName
+        return DownAiModelSpec(
+            modelId = modelFile.nameWithoutExtension,
+            modelPath = modelFile.absolutePath,
+            capabilities = setOf(AiCapability.TEXT_GENERATION, AiCapability.SUMMARIZATION),
+            quantization = if ("q8" in lowerName) "INT8" else "INT4",
+            maxTokens = if (is270m) 384 else 512,
+            maxTopK = 40,
+            minDeviceRamMb = when {
+                is270m -> 1536L
+                is1b -> 3072L
+                else -> 2048L
+            },
+            estimatedPeakRamMb = when {
+                is270m -> 384
+                is1b -> 768
+                else -> 512
+            }
+        )
+    }
+
+    private fun buildDownAiPrompt(
+        snapshot: DailyWellnessSnapshot,
+        base: InsightsReport
+    ): String = buildString {
+        append("<start_of_turn>user\n")
+        append("You are an on-device wellness coach. Output valid JSON only, no markdown fences, no emojis, no medical claims.\n")
+        append(buildInsightsMetricsPrompt(snapshot, base))
+        append("\n<end_of_turn>\n<start_of_turn>model\n")
+    }
+
+    private fun buildInsightsMetricsPrompt(
+        snapshot: DailyWellnessSnapshot,
+        base: InsightsReport
+    ): String = buildString {
+        append("Wellness metrics today: ")
+        append("Water ${snapshot.waterTotalMl}/${snapshot.waterGoalMl}ml, ")
+        append("Steps ${snapshot.stepsTotal}/${snapshot.stepsGoal}, ")
+        append("Exercise ${snapshot.exerciseMinutes}/${snapshot.exerciseGoalMinutes}min, ")
+        append("Sleep ${snapshot.sleepRoundedHalfHours}/${snapshot.sleepGoalHours}hr ")
+        append("(7d avg ${snapshot.sleepSevenDayAvgHalfHours}hr, ${snapshot.sleepConsistencyLabel}). ")
+        append("Readiness=${base.readinessScore}/100 (${base.statusLabel}). ")
+        append("Top recs: ")
+        base.recommendations.forEach { rec ->
+            append("[${rec.id}: ${rec.title} - ${rec.guidance}] ")
+        }
+        append("Respond ONLY with compact JSON: {\"headline\":\"...\",\"tips\":[{\"id\":\"...\",\"guidance\":\"...\"}]}. ")
+        append("Keep headline under 95 chars and each guidance under 125 chars. Plain English, no emojis.")
     }
 
     /** Runs the GenAI request. Returns null (caller keeps the deterministic report) when the model is not ready. */
@@ -365,26 +540,12 @@ object InsightsBridge {
         if (status != FeatureStatus.AVAILABLE) {
             // Not provisioned (UNAVAILABLE / DOWNLOADABLE / DOWNLOADING) or the status call timed out.
             // Never download or wait here: release the client and do not retry for a while.
-            backoffUntilMs = System.currentTimeMillis() + AI_BACKOFF_MS
+            aicoreBackoffUntilMs = System.currentTimeMillis() + AI_BACKOFF_MS
             discardAiClient()
             return null
         }
 
-        val promptText = buildString {
-            append("Wellness metrics today: ")
-            append("Water ${snapshot.waterTotalMl}/${snapshot.waterGoalMl}ml, ")
-            append("Steps ${snapshot.stepsTotal}/${snapshot.stepsGoal}, ")
-            append("Exercise ${snapshot.exerciseMinutes}/${snapshot.exerciseGoalMinutes}min, ")
-            append("Sleep ${snapshot.sleepRoundedHalfHours}/${snapshot.sleepGoalHours}hr ")
-            append("(7d avg ${snapshot.sleepSevenDayAvgHalfHours}hr, ${snapshot.sleepConsistencyLabel}). ")
-            append("Readiness=${base.readinessScore}/100 (${base.statusLabel}). ")
-            append("Top recs: ")
-            base.recommendations.forEach { rec ->
-                append("[${rec.id}: ${rec.title} - ${rec.guidance}] ")
-            }
-            append("Respond ONLY with compact JSON: {\"headline\":\"...\",\"tips\":[{\"id\":\"...\",\"guidance\":\"...\"}]}. ")
-            append("Keep headline under 95 chars and each guidance under 125 chars. Plain English, no emojis.")
-        }
+        val promptText = buildInsightsMetricsPrompt(snapshot, base)
 
         val request = generateContentRequest(
             SystemInstruction(
@@ -411,7 +572,7 @@ object InsightsBridge {
      */
     private fun shouldAttemptOnDeviceAi(context: Context, optimizer: DownOptimizer?): Boolean = runCatching {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return@runCatching false
-        if (System.currentTimeMillis() < backoffUntilMs) return@runCatching false
+        if (System.currentTimeMillis() < aicoreBackoffUntilMs) return@runCatching false
         if (!isAiCoreInstalled(context)) return@runCatching false
 
         val power = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
@@ -460,9 +621,10 @@ object InsightsBridge {
 
     /** Release on-device ML Kit client on lifecycle teardown (`ViewModel.onCleared`). */
     @Synchronized
-    fun close() {
+    fun close(context: Context? = null) {
         runCatching { aiClient?.close() }
         aiClient = null
+        (context?.applicationContext as? HealthIndia360App)?.evictIdleAiAssets()
     }
 
     fun clearPythonCache() {
@@ -479,8 +641,16 @@ object InsightsBridge {
             .trim()
         val start = cleaned.indexOf('{')
         val end = cleaned.lastIndexOf('}')
-        if (start < 0 || end <= start) return base
-
+        if (start < 0 || end <= start) {
+            val plainHeadline = cleaned
+                .removeSuffix("<end_of_turn>")
+                .sanitizePlainText(110)
+            return if (plainHeadline.length >= 16 && !plainHeadline.startsWith("{")) {
+                base.copy(headline = plainHeadline, source = InsightSource.ON_DEVICE_AI)
+            } else {
+                base
+            }
+        }
         return runCatching {
             val obj = JSONObject(cleaned.substring(start, end + 1))
             val aiHeadline = obj.optString("headline").sanitizePlainText(110)

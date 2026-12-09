@@ -14,7 +14,8 @@ enum class LiteRtAcceleratorMode {
 
 /**
  * Live optimization configuration applied across rendering, caching, background work,
- * and on-device ML acceleration. Updated dynamically by Part 3's Preflight Scanner.
+ * and on-device ML acceleration. Updated dynamically by Part 3's Preflight Scanner
+ * and tightened automatically under memory/thermal pressure.
  */
 data class OptimizationConfig(
     val animationBudget: AnimationBudget = AnimationBudget.FULL,
@@ -23,5 +24,8 @@ data class OptimizationConfig(
     val httpCacheBudgetMb: Long = 24L,
     val maxBackgroundWorkConcurrency: Int = 4,
     val liteRtAccelerator: LiteRtAcceleratorMode = LiteRtAcceleratorMode.GPU,
-    val enableShadersPrewarm: Boolean = true
+    val enableShadersPrewarm: Boolean = true,
+    val maxModelContextTokens: Int = 1024,
+    val strictMemoryGuard: Boolean = true,
+    val evictIdleAiMs: Long = 45_000L
 )

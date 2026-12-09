@@ -5,21 +5,16 @@ plugins {
 
 android {
     namespace = "com.projectdown.stack.ai"
-    compileSdk = 37
+    compileSdk = 36
 
     defaultConfig {
-        minSdk = 30
+        minSdk = 26
         consumerProguardFiles("consumer-rules.pro")
     }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    kotlinOptions {
-        jvmTarget = "17"
-        freeCompilerArgs += "-Xskip-metadata-version-check"
     }
 
     testOptions {
@@ -30,11 +25,19 @@ android {
     }
 }
 
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        freeCompilerArgs.add("-Xskip-metadata-version-check")
+    }
+}
+
 dependencies {
     api(project(":down-stack-core"))
     api(project(":down-optimizer"))
     api(project(":down-adaptive"))
-    api(libs.mediapipe.tasks.genai)
+
+    api(libs.litertlm.android)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
