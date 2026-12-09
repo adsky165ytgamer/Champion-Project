@@ -7,9 +7,7 @@ local.properties
 *.iml
 .idea/
 
-# Generated APKs and reports
-*.apk
-!APK/*.apk
+# Generated reports
 *.aab
 *.log
 
