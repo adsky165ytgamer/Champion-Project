@@ -1,9 +1,12 @@
 package com.healthindia360.app.ui
 
 import android.app.Application
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.google.firebase.ai.type.content
 import com.healthindia360.app.HealthIndia360App
+import com.healthindia360.app.ai.GeminiWellnessCoach
 import com.healthindia360.app.cache.ViewCache
 import com.healthindia360.app.data.DailyWellnessSnapshot
 import com.healthindia360.app.data.DayBalancePoint
@@ -13,6 +16,7 @@ import com.healthindia360.app.data.ExerciseRepository
 import com.healthindia360.app.data.ExerciseType
 import com.healthindia360.app.data.InsightSource
 import com.healthindia360.app.data.InsightsReport
+import com.healthindia360.app.data.MedicineRepository
 import com.healthindia360.app.data.Repository
 import com.healthindia360.app.data.SleepDefaults
 import com.healthindia360.app.data.SleepRepository
@@ -21,8 +25,10 @@ import com.healthindia360.app.data.StepsRepository
 import com.healthindia360.app.data.TimeUtil
 import com.healthindia360.app.python.DeterministicInsightsEngine
 import com.healthindia360.app.python.InsightsBridge
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -33,11 +39,31 @@ import java.time.LocalDate
 import java.time.format.TextStyle
 import java.util.Locale
 
+private const val TAG = "InsightsViewModel"
+
+sealed interface GeminiCoachUiState {
+    data object Idle : GeminiCoachUiState
+    data object Loading : GeminiCoachUiState
+    data class Streaming(val text: String) : GeminiCoachUiState
+    data class Success(val text: String) : GeminiCoachUiState
+    data class Error(val message: String) : GeminiCoachUiState
+}
+
+data class CoachMessage(
+    val role: String, // "user" or "model"
+    val text: String
+)
+
 data class InsightsUiState(
     val report: InsightsReport = DeterministicInsightsEngine.compute(emptySnapshot()),
     val snapshot: DailyWellnessSnapshot = emptySnapshot(),
     val sevenDayBalance: List<DayBalancePoint> = emptyList(),
-    val isRefreshing: Boolean = false
+    val isRefreshing: Boolean = false,
+    val isGeminiInsightsLoading: Boolean = false,
+    val geminiSummary: String = "",
+    val geminiError: String? = null,
+    val coachState: GeminiCoachUiState = GeminiCoachUiState.Idle,
+    val coachMessages: List<CoachMessage> = emptyList()
 ) {
     companion object {
         fun emptySnapshot(): DailyWellnessSnapshot = DailyWellnessSnapshot(
@@ -62,12 +88,12 @@ data class InsightsUiState(
 }
 
 /**
- * ViewModel for On-Device AI Daily Insights.
+ * ViewModel for Daily Insights & Gemini Wellness Coach.
  *
- * Aggregates all 4 local repositories on [Dispatchers.IO], emits an immediate
- * deterministic baseline (launch 1 ready with zero learning wait), caches
- * derived results in [ViewCache], and runs optional `:down-ai` / gated AICore
- * refinement only when explicitly triggered (never eagerly on startup/onResume).
+ * Aggregates all local trackers on [Dispatchers.IO], emits an immediate
+ * deterministic baseline (launch 1 ready with zero blocking), caches derived
+ * reports in [ViewCache], and calls Gemini via Firebase AI Logic ([GeminiWellnessCoach])
+ * when the Insights tab is active or refreshed, plus interactive streaming Q&A.
  */
 class InsightsViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -75,11 +101,14 @@ class InsightsViewModel(app: Application) : AndroidViewModel(app) {
     private val stepsRepo = StepsRepository(app)
     private val exerciseRepo = ExerciseRepository(app)
     private val sleepRepo = SleepRepository(app)
+    private val medicineRepo = MedicineRepository(app)
+    private val geminiCoach = GeminiWellnessCoach()
 
     private val _state = MutableStateFlow(InsightsUiState())
     val state: StateFlow<InsightsUiState> = _state.asStateFlow()
 
     private var refreshJob: Job? = null
+    private var coachJob: Job? = null
 
     init {
         refresh(allowAiRefinement = false)
@@ -103,41 +132,123 @@ class InsightsViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun askCoach(rawQuestion: String) {
+        val question = rawQuestion.trim()
+        if (question.isBlank()) return
+
+        coachJob?.cancel()
+        coachJob = viewModelScope.launch {
+            val currentSnapshot = _state.value.snapshot
+            val currentReport = _state.value.report
+            val historySnapshot = _state.value.coachMessages.map { msg ->
+                content(msg.role) { text(msg.text) }
+            }
+            val (activeReminders, takenToday) = withContext(Dispatchers.IO) {
+                val reminders = medicineRepo.getReminders()
+                val active = reminders.count { it.enabled }
+                val taken = reminders.count { it.takenToday }
+                active to taken
+            }
+
+            _state.update { it.copy(coachState = GeminiCoachUiState.Loading) }
+            try {
+                val reply = geminiCoach.streamCoachReply(
+                    snapshot = currentSnapshot,
+                    report = currentReport,
+                    activeRemindersCount = activeReminders,
+                    takenTodayCount = takenToday,
+                    history = historySnapshot,
+                    userQuestion = question,
+                    onPartialReply = { partial ->
+                        _state.update { it.copy(coachState = GeminiCoachUiState.Streaming(partial)) }
+                    }
+                )
+                _state.update { current ->
+                    current.copy(
+                        coachMessages = current.coachMessages +
+                            CoachMessage(role = "user", text = question) +
+                            CoachMessage(role = "model", text = reply),
+                        coachState = GeminiCoachUiState.Success(reply)
+                    )
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Gemini coach request timed out after fallback attempt", e)
+                _state.update {
+                    it.copy(coachState = GeminiCoachUiState.Error("Gemini Coach timed out. Please try again."))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Gemini coach request failed", e)
+                _state.update {
+                    it.copy(
+                        coachState = GeminiCoachUiState.Error(
+                            e.localizedMessage ?: "Gemini Coach could not complete the request."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearCoachChat() {
+        coachJob?.cancel()
+        _state.update {
+            it.copy(
+                coachMessages = emptyList(),
+                coachState = GeminiCoachUiState.Idle
+            )
+        }
+    }
+
     private suspend fun loadInsights(allowAiRefinement: Boolean) {
         _state.update { it.copy(isRefreshing = true) }
 
-        val (snapshot, sevenDay) = withContext(Dispatchers.IO) {
+        val snapshotData = withContext(Dispatchers.IO) {
             buildSnapshotAndHistory()
         }
+        val snapshot = snapshotData.snapshot
+        val sevenDay = snapshotData.sevenDayBalance
+        val activeReminders = snapshotData.activeRemindersCount
+        val takenToday = snapshotData.takenTodayCount
 
-        val cacheKey = "insights:report:${snapshot.hashCode()}"
+        val cacheKey = "insights:report:${snapshot.hashCode()}:$activeReminders:$takenToday"
+        val summaryCacheKey = "$cacheKey:summary"
         val cachedReport = withContext(Dispatchers.IO) {
             ViewCache.getOrNull<InsightsReport>(cacheKey)
         }
+        val cachedSummary = withContext(Dispatchers.IO) {
+            ViewCache.getOrNull<String>(summaryCacheKey).orEmpty()
+        }
 
-        if (cachedReport != null && (!allowAiRefinement || cachedReport.source == InsightSource.ON_DEVICE_AI)) {
+        if (cachedReport != null && (!allowAiRefinement || cachedReport.source == InsightSource.GEMINI_AI)) {
             _state.update {
                 it.copy(
                     report = cachedReport,
                     snapshot = snapshot,
                     sevenDayBalance = sevenDay,
+                    geminiSummary = if (cachedReport.source == InsightSource.GEMINI_AI) cachedSummary else "",
+                    geminiError = null,
+                    isGeminiInsightsLoading = false,
                     isRefreshing = false
                 )
             }
             return
         }
 
-        // Immediate deterministic baseline off-main so UI never waits for runtime AI
         val baseReport = cachedReport ?: withContext(Dispatchers.IO) {
             InsightsBridge.computeBaseReport(snapshot).also { computed ->
                 ViewCache.put(cacheKey, computed)
             }
         }
+
         _state.update {
             it.copy(
                 report = baseReport,
                 snapshot = snapshot,
                 sevenDayBalance = sevenDay,
+                isGeminiInsightsLoading = allowAiRefinement,
+                geminiError = if (allowAiRefinement) null else it.geminiError,
                 isRefreshing = allowAiRefinement
             )
         }
@@ -146,32 +257,59 @@ class InsightsViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
 
-        val app = getApplication<Application>()
-        val healthApp = app as? HealthIndia360App
-        val finalReport = withContext(Dispatchers.IO) {
-            InsightsBridge.generateInsights(
-                context = app,
+        try {
+            val geminiOutcome = geminiCoach.generateStructuredInsights(
                 snapshot = snapshot,
-                optimizer = healthApp?.downOptimizer,
-                aiPipeline = healthApp?.downAiPipeline,
-                aiPool = healthApp?.downAiPool,
-                allowAiRefinement = true
-            ).also { result ->
-                ViewCache.put(cacheKey, result)
-            }
-        }
-
-        _state.update {
-            it.copy(
-                report = finalReport,
-                snapshot = snapshot,
-                sevenDayBalance = sevenDay,
-                isRefreshing = false
+                baseReport = baseReport,
+                activeRemindersCount = activeReminders,
+                takenTodayCount = takenToday
             )
+            withContext(Dispatchers.IO) {
+                ViewCache.put(cacheKey, geminiOutcome.report)
+                ViewCache.put(summaryCacheKey, geminiOutcome.aiSummary)
+            }
+            _state.update {
+                it.copy(
+                    report = geminiOutcome.report,
+                    snapshot = snapshot,
+                    sevenDayBalance = sevenDay,
+                    geminiSummary = geminiOutcome.aiSummary,
+                    geminiError = null,
+                    isGeminiInsightsLoading = false,
+                    isRefreshing = false
+                )
+            }
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Gemini structured insights timed out after fallback attempt", e)
+            _state.update {
+                it.copy(
+                    geminiError = "Gemini AI timed out. Tap Refresh or Retry to try again.",
+                    isGeminiInsightsLoading = false,
+                    isRefreshing = false
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Gemini structured insights failed", e)
+            _state.update {
+                it.copy(
+                    geminiError = e.localizedMessage ?: "Unable to connect to Gemini AI.",
+                    isGeminiInsightsLoading = false,
+                    isRefreshing = false
+                )
+            }
         }
     }
 
-    private fun buildSnapshotAndHistory(): Pair<DailyWellnessSnapshot, List<DayBalancePoint>> {
+    private data class SnapshotBundle(
+        val snapshot: DailyWellnessSnapshot,
+        val sevenDayBalance: List<DayBalancePoint>,
+        val activeRemindersCount: Int,
+        val takenTodayCount: Int
+    )
+
+    private fun buildSnapshotAndHistory(): SnapshotBundle {
         val today = TimeUtil.todayStr()
         val todayDate = runCatching { LocalDate.parse(today) }.getOrElse { LocalDate.now() }
 
@@ -200,6 +338,10 @@ class InsightsViewModel(app: Application) : AndroidViewModel(app) {
         val sleepGoal = sleepRepo.getGoalHours()
         val sleepSummary = sleepRepo.todaySummary(sleepGoal)
         val recentSleep = sleepRepo.getRecentEntries(SleepDefaults.WINDOW_DAYS, today)
+
+        val reminders = medicineRepo.getReminders()
+        val activeRemindersCount = reminders.count { it.enabled }
+        val takenTodayCount = reminders.count { it.takenToday }
 
         val dailyExerciseGoal = ExerciseDefaults.DEFAULT_GOAL_MINUTES / 2 // 30 min daily target
         val snapshot = DailyWellnessSnapshot(
@@ -246,7 +388,12 @@ class InsightsViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
 
-        return snapshot to sevenDay
+        return SnapshotBundle(
+            snapshot = snapshot,
+            sevenDayBalance = sevenDay,
+            activeRemindersCount = activeRemindersCount,
+            takenTodayCount = takenTodayCount
+        )
     }
 
     override fun onCleared() {

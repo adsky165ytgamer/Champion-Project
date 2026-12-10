@@ -60,3 +60,10 @@
 -dontwarn com.google.mlkit.common.**
 -dontwarn com.google.mlkit.genai.**
 -dontwarn com.google.android.aicore.**
+
+# ---- Firebase AI Logic & App Check release hardening ------------------------
+-keep class com.google.firebase.ai.** { *; }
+-keep class com.google.firebase.appcheck.** { *; }
+-keep class com.google.android.recaptcha.** { *; }
+-dontwarn com.google.firebase.ai.**
+-dontwarn com.google.android.recaptcha.**

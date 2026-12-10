@@ -3,6 +3,8 @@ package com.healthindia360.app.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,24 +21,36 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.healthindia360.app.R
 import com.healthindia360.app.ui.components.HeroReadinessCard
 import com.healthindia360.app.ui.components.InsightActionCard
 import com.healthindia360.app.ui.components.SevenDayBalanceStrip
 import com.projectdown.stack.adaptive.AdaptiveUiSpec
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun InsightsContent(
     vm: InsightsViewModel,
@@ -44,8 +58,15 @@ fun InsightsContent(
     onNavigateToTab: (Int) -> Unit
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
+    var coachPromptInput by rememberSaveable { mutableStateOf("") }
     val horizontalPad = if (adaptiveSpec.recommendedColumns > 1) 24.dp else 16.dp
     val useTwoColumnCards = adaptiveSpec.recommendedColumns >= 2 && !adaptiveSpec.isLargeFontScale
+
+    val quickCoachPrompts = listOf(
+        "How can I hit my water & step goals today?",
+        "Analyze my sleep & workout recovery",
+        "Suggest a quick 15-min evening routine"
+    )
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -66,15 +87,15 @@ fun InsightsContent(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        "On-Device Summary",
+                        "AI Daily Insights",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
                         if (state.report.generatedAt.isNotBlank()) {
-                            "Updated ${state.report.generatedAt}  ·  100% local"
+                            "Updated ${state.report.generatedAt}  ·  ${state.report.source.label}"
                         } else {
-                            "100% local processing"
+                            state.report.source.label
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -110,6 +131,94 @@ fun InsightsContent(
                 animationBudget = adaptiveSpec.animationBudget,
                 isLargeFontScale = adaptiveSpec.isLargeFontScale
             )
+
+            // Gemini Daily Summary / Live Status / Error Surface
+            if (state.isGeminiInsightsLoading || state.geminiSummary.isNotBlank() || state.geminiError != null) {
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (state.geminiError != null) {
+                            MaterialTheme.colorScheme.errorContainer
+                        } else {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        }
+                    ),
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("gemini_insights_summary_card")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                painterResource(R.drawable.ic_nav_insights),
+                                contentDescription = null,
+                                tint = if (state.geminiError != null) {
+                                    MaterialTheme.colorScheme.onErrorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                },
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                when {
+                                    state.isGeminiInsightsLoading -> "Gemini Wellness Analysis"
+                                    state.geminiError != null -> "Gemini AI Unavailable"
+                                    else -> "Gemini Daily Analysis"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (state.geminiError != null) {
+                                    MaterialTheme.colorScheme.onErrorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                }
+                            )
+                        }
+
+                        if (state.isGeminiInsightsLoading) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            Text(
+                                "Personalizing your daily insights with Gemini...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        } else if (state.geminiError != null) {
+                            Text(
+                                state.geminiError.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                OutlinedButton(
+                                    onClick = { vm.forceRefresh() },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("gemini_insights_retry_button")
+                                ) {
+                                    Text("Retry Gemini")
+                                }
+                            }
+                        } else {
+                            Text(
+                                state.geminiSummary,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                    }
+                }
+            }
 
             Text(
                 "Recommended Actions",
@@ -148,6 +257,206 @@ fun InsightsContent(
                 }
             }
 
+            // Interactive Multi-Turn Gemini Wellness Coach
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                ),
+                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("gemini_coach_card")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Ask Gemini Health Coach",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                "Grounded in your water, steps, workout, sleep & medication routine",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (state.coachMessages.isNotEmpty()) {
+                            OutlinedButton(
+                                onClick = { vm.clearCoachChat() },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text("Clear")
+                            }
+                        }
+                    }
+
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        quickCoachPrompts.forEachIndexed { idx, prompt ->
+                            AssistChip(
+                                onClick = {
+                                    coachPromptInput = ""
+                                    vm.askCoach(prompt)
+                                },
+                                label = {
+                                    Text(
+                                        prompt,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("gemini_quick_prompt_$idx")
+                            )
+                        }
+                    }
+
+                    if (state.coachMessages.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            state.coachMessages.forEach { msg ->
+                                val isUser = msg.role == "user"
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = if (isUser) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerLowest
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            if (isUser) "You" else "Gemini Coach",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (isUser) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.primary
+                                            }
+                                        )
+                                        Text(
+                                            msg.text,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = if (isUser) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    when (val coach = state.coachState) {
+                        GeminiCoachUiState.Idle,
+                        is GeminiCoachUiState.Success -> Unit
+                        GeminiCoachUiState.Loading -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                Text(
+                                    "Gemini Coach is analyzing your metrics...",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        is GeminiCoachUiState.Streaming -> {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        "Gemini Coach",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        coach.text,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                        is GeminiCoachUiState.Error -> {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("gemini_coach_error")
+                            ) {
+                                Text(
+                                    coach.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = coachPromptInput,
+                            onValueChange = { coachPromptInput = it },
+                            label = { Text("Ask about hydration, steps, sleep...") },
+                            singleLine = false,
+                            maxLines = 3,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("gemini_coach_input")
+                        )
+                        FilledTonalButton(
+                            onClick = {
+                                val text = coachPromptInput.trim()
+                                if (text.isNotEmpty()) {
+                                    coachPromptInput = ""
+                                    vm.askCoach(text)
+                                }
+                            },
+                            enabled = coachPromptInput.isNotBlank() &&
+                                state.coachState !is GeminiCoachUiState.Loading,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("gemini_coach_send_button")
+                        ) {
+                            Text("Ask")
+                        }
+                    }
+                }
+            }
+
             SevenDayBalanceStrip(
                 points = state.sevenDayBalance,
                 isLargeFontScale = adaptiveSpec.isLargeFontScale
@@ -170,7 +479,7 @@ fun InsightsContent(
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        "Private by design. All tracker data and insights stay on this device.",
+                        "Trackers stay on-device; AI insights and coach are powered by Gemini via Firebase AI Logic.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

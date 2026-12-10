@@ -2,6 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Network access for Firebase AI Logic (Gemini API) & App Check -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
     <!-- Gated hardware step-counter hook (sensor honesty: manual entry stays primary) -->
     <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
 

@@ -70,11 +70,14 @@ class MainActivityLaunchTest {
         composeRule.onNodeWithText("Fitness · Sleep").assertIsDisplayed()
         composeRule.onNodeWithTag("top_back_to_bento").performClick()
 
-        // 3. Insights (preserved working AI insights path)
+        // 3. Insights (Gemini AI Insights + Interactive Gemini Health Coach)
         composeRule.onNodeWithTag("bento_tile_insights").performScrollTo().performClick()
         composeRule.onNodeWithText("HealthIndia360 · Insights").assertIsDisplayed()
         composeRule.onNodeWithTag("insights_hero_card").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("insights_refresh_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("gemini_coach_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("gemini_coach_input").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("gemini_coach_send_button").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("top_back_to_bento").performClick()
 
         // 4. Medicine OCR Scan -> sample strip -> Bills -> Reminders -> Pharmacies

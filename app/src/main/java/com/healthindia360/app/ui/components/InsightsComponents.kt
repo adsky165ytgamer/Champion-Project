@@ -303,6 +303,7 @@ fun InsightSourcePill(
 ) {
     val scheme = MaterialTheme.colorScheme
     val (bg, fg) = when (source) {
+        InsightSource.GEMINI_AI -> scheme.primary to scheme.onPrimary
         InsightSource.ON_DEVICE_AI -> scheme.tertiary to scheme.onTertiary
         InsightSource.LOCAL_ENGINE -> scheme.secondaryContainer to scheme.onSecondaryContainer
     }
@@ -317,7 +318,7 @@ fun InsightSourcePill(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            if (source == InsightSource.ON_DEVICE_AI) {
+            if (source == InsightSource.GEMINI_AI || source == InsightSource.ON_DEVICE_AI) {
                 Icon(
                     painterResource(R.drawable.ic_nav_insights),
                     contentDescription = null,

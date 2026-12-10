@@ -3,6 +3,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.chaquo.python")
+    id("com.google.gms.google-services")
 }
 
 val configuredTargetSdk = (findProperty("down.targetSdk")?.toString()?.toIntOrNull() ?: 35)
@@ -69,6 +70,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     // Lint vital runs during release assembly but is a heavy task that exceeds
     // the sandbox's metaspace cap. It does not affect the produced APK, so skip
@@ -149,6 +151,12 @@ dependencies {
 
     // On-device GenAI Prompt API (AICore / Gemini Nano) with safe local fallback.
     implementation("com.google.mlkit:genai-prompt:1.0.0-beta4")
+
+    // Firebase AI Logic (Gemini API) & App Check
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.ai)
+    implementation(libs.firebase.appcheck.recaptcha)
+    implementation(libs.firebase.appcheck.debug)
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")

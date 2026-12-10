@@ -18,6 +18,7 @@ enum class WellnessPillar(val key: String, val label: String, val targetTab: Int
 }
 
 enum class InsightSource(val label: String) {
+    GEMINI_AI("Gemini AI"),
     ON_DEVICE_AI("On-Device AI"),
     LOCAL_ENGINE("Local Engine")
 }
