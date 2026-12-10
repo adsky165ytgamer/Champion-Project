@@ -1,5 +1,8 @@
 package com.healthindia360.app.ui
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,6 +52,7 @@ import com.healthindia360.app.ui.components.HeroReadinessCard
 import com.healthindia360.app.ui.components.InsightActionCard
 import com.healthindia360.app.ui.components.SevenDayBalanceStrip
 import com.projectdown.stack.adaptive.AdaptiveUiSpec
+import com.projectdown.stack.optimizer.AnimationBudget
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -145,6 +149,9 @@ fun InsightsContent(
                     shape = RoundedCornerShape(22.dp),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .animateContentSize(
+                            if (adaptiveSpec.animationBudget == AnimationBudget.NONE) snap() else tween(180)
+                        )
                         .testTag("gemini_insights_summary_card")
                 ) {
                     Column(
@@ -265,6 +272,9 @@ fun InsightsContent(
                 shape = RoundedCornerShape(24.dp),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .animateContentSize(
+                        if (adaptiveSpec.animationBudget == AnimationBudget.NONE) snap() else tween(180)
+                    )
                     .testTag("gemini_coach_card")
             ) {
                 Column(

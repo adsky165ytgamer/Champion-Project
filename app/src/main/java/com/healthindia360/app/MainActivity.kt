@@ -3,11 +3,20 @@
 package com.healthindia360.app
 
 import android.os.Bundle
+import android.provider.Settings
+import android.view.animation.DecelerateInterpolator
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -78,9 +87,11 @@ import com.healthindia360.app.ui.StepsViewModel
 import com.healthindia360.app.ui.UiState
 import com.healthindia360.app.ui.WaterScreenContent
 import com.healthindia360.app.ui.WaterTrackerViewModel
+import com.healthindia360.app.ui.theme.AppMotion
 import com.healthindia360.app.ui.theme.HealthIndia360Theme
 import com.projectdown.stack.adaptive.AdaptiveUiSpec
 import com.projectdown.stack.adaptive.DownAdaptiveRoot
+import com.projectdown.stack.optimizer.AnimationBudget
 
 class MainActivity : ComponentActivity() {
     private val waterViewModel: WaterTrackerViewModel by viewModels()
@@ -91,9 +102,36 @@ class MainActivity : ComponentActivity() {
     private val medicineViewModel: MedicineViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen()
+        val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
         configureAppCheck(this, intent)
+        splashScreen.setOnExitAnimationListener { splashViewProvider ->
+            val animEnabled = runCatching {
+                Settings.Global.getFloat(
+                    contentResolver,
+                    Settings.Global.ANIMATOR_DURATION_SCALE,
+                    1f
+                ) > 0f
+            }.getOrDefault(true)
+            if (!animEnabled) {
+                splashViewProvider.remove()
+                return@setOnExitAnimationListener
+            }
+            val iconView = runCatching { splashViewProvider.iconView }.getOrNull()
+            iconView?.animate()
+                ?.scaleX(1.14f)
+                ?.scaleY(1.14f)
+                ?.alpha(0f)
+                ?.setDuration(190L)
+                ?.setInterpolator(DecelerateInterpolator())
+                ?.start()
+            splashViewProvider.view.animate()
+                .alpha(0f)
+                .setDuration(200L)
+                .setInterpolator(DecelerateInterpolator())
+                .withEndAction { splashViewProvider.remove() }
+                .start()
+        }
         enableEdgeToEdge()
         setContent {
             val windowSizeClass = calculateWindowSizeClass(this)
@@ -203,7 +241,12 @@ private fun HealthIndia360Root(
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    if (topTab != 0) {
+                    val useAnim = adaptiveSpec.animationBudget != AnimationBudget.NONE
+                    AnimatedVisibility(
+                        visible = topTab != 0,
+                        enter = if (useAnim) fadeIn(tween(150)) + expandHorizontally(tween(150)) else androidx.compose.animation.EnterTransition.None,
+                        exit = if (useAnim) fadeOut(tween(110)) + shrinkHorizontally(tween(110)) else androidx.compose.animation.ExitTransition.None
+                    ) {
                         IconButton(
                             onClick = { topTab = 0 },
                             modifier = Modifier.testTag("top_back_to_bento")
@@ -216,12 +259,18 @@ private fun HealthIndia360Root(
                     }
                 },
                 title = {
-                    Text(
-                        topBarTitle,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    AnimatedContent(
+                        targetState = topBarTitle,
+                        transitionSpec = { AppMotion.titleTransform(adaptiveSpec.animationBudget) },
+                        label = "topBarTitleTransition"
+                    ) { titleText ->
+                        Text(
+                            titleText,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
@@ -267,8 +316,13 @@ private fun HealthIndia360Root(
                     }
                 }
             }
-            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                when (topTab) {
+            AnimatedContent(
+                targetState = topTab,
+                transitionSpec = { AppMotion.topLevelTransform(adaptiveSpec.animationBudget, this) },
+                label = "topTabTransition",
+                modifier = Modifier.weight(1f).fillMaxHeight()
+            ) { activeTab ->
+                when (activeTab) {
                     0 -> HealthIndia360BentoScreen(
                         adaptiveSpec = adaptiveSpec,
                         waterState = waterState,
@@ -315,6 +369,7 @@ private fun HealthIndia360Root(
                     )
                     1 -> FitnessHubContainer(
                         subTab = fitnessSubTab,
+                        animationBudget = adaptiveSpec.animationBudget,
                         onSelectSubTab = { fitnessSubTab = it },
                         waterViewModel = waterViewModel,
                         waterState = waterState,
@@ -325,6 +380,7 @@ private fun HealthIndia360Root(
                     )
                     2 -> MedicineHubContainer(
                         subTab = medicineSubTab,
+                        animationBudget = adaptiveSpec.animationBudget,
                         onSelectSubTab = { medicineSubTab = it },
                         medicineViewModel = medicineViewModel
                     )
@@ -345,6 +401,7 @@ private fun HealthIndia360Root(
 @Composable
 private fun FitnessHubContainer(
     subTab: Int,
+    animationBudget: AnimationBudget,
     onSelectSubTab: (Int) -> Unit,
     waterViewModel: WaterTrackerViewModel,
     waterState: UiState,
@@ -375,8 +432,13 @@ private fun FitnessHubContainer(
                 )
             }
         }
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            when (subTab) {
+        AnimatedContent(
+            targetState = subTab,
+            transitionSpec = { AppMotion.subTabTransform(animationBudget, this) },
+            label = "fitnessSubTabTransition",
+            modifier = Modifier.weight(1f).fillMaxWidth()
+        ) { activeSubTab ->
+            when (activeSubTab) {
                 0 -> WaterScreenContent(waterViewModel, waterState)
                 1 -> StepsScreenContent(stepsViewModel, stepsState)
                 2 -> ExerciseContent(exerciseViewModel)
@@ -389,6 +451,7 @@ private fun FitnessHubContainer(
 @Composable
 private fun MedicineHubContainer(
     subTab: Int,
+    animationBudget: AnimationBudget,
     onSelectSubTab: (Int) -> Unit,
     medicineViewModel: MedicineViewModel
 ) {
@@ -414,8 +477,13 @@ private fun MedicineHubContainer(
                 )
             }
         }
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            when (subTab) {
+        AnimatedContent(
+            targetState = subTab,
+            transitionSpec = { AppMotion.subTabTransform(animationBudget, this) },
+            label = "medicineSubTabTransition",
+            modifier = Modifier.weight(1f).fillMaxWidth()
+        ) { activeSubTab ->
+            when (activeSubTab) {
                 0 -> OcrStripScanSection(
                     vm = medicineViewModel,
                     onNavigateToReminders = { onSelectSubTab(2) },

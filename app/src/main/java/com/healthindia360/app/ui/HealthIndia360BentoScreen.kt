@@ -1,8 +1,17 @@
 package com.healthindia360.app.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,10 +38,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -40,8 +56,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.healthindia360.app.R
 import com.healthindia360.app.data.SleepMath
+import com.healthindia360.app.ui.theme.AppMotion
 import com.healthindia360.app.ui.theme.HeroShape
 import com.projectdown.stack.adaptive.AdaptiveUiSpec
+import com.projectdown.stack.optimizer.AnimationBudget
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 enum class BentoTarget {
@@ -70,6 +90,7 @@ private data class BentoTileSpec(
 /**
  * Clean 3x3 Bento Grid Dashboard connecting Physical Fitness (Water, Steps, Exercise, Sleep),
  * AI Daily Insights, and Medicine workflows (OCR Strip Scan, Bills, Reminders, Nearby Pharmacies).
+ * Includes a fast (<260ms) first-frame entrance stagger and tactile press motion.
  */
 @Composable
 fun HealthIndia360BentoScreen(
@@ -180,6 +201,32 @@ fun HealthIndia360BentoScreen(
     )
 
     val columns = if (adaptiveSpec.isLargeFontScale) 2 else 3
+    val rowChunks = tiles.chunked(columns)
+    val budget = adaptiveSpec.animationBudget
+
+    var hasPlayedStartupReveal by rememberSaveable { mutableStateOf(false) }
+    val initialProgress = if (hasPlayedStartupReveal || budget == AnimationBudget.NONE) 1f else 0f
+    val heroReveal = remember { Animatable(initialProgress) }
+    val rowReveals = remember(rowChunks.size) {
+        List(rowChunks.size) { Animatable(initialProgress) }
+    }
+
+    LaunchedEffect(Unit) {
+        if (!hasPlayedStartupReveal && budget != AnimationBudget.NONE) {
+            val duration = if (budget == AnimationBudget.REDUCED) 100 else 180
+            val staggerStepMs = if (budget == AnimationBudget.REDUCED) 0L else 35L
+            launch {
+                heroReveal.animateTo(1f, tween(duration, easing = FastOutSlowInEasing))
+            }
+            rowReveals.forEachIndexed { idx, anim ->
+                launch {
+                    if (staggerStepMs > 0L) delay(staggerStepMs * (idx + 1))
+                    anim.animateTo(1f, tween(duration, easing = FastOutSlowInEasing))
+                }
+            }
+            hasPlayedStartupReveal = true
+        }
+    }
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -199,6 +246,14 @@ fun HealthIndia360BentoScreen(
                 shape = HeroShape,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .graphicsLayer {
+                        val p = heroReveal.value
+                        alpha = p
+                        translationY = (1f - p) * 14.dp.toPx()
+                        val s = 0.97f + 0.03f * p
+                        scaleX = s
+                        scaleY = s
+                    }
                     .testTag("dashboard_summary_card")
             ) {
                 Column(
@@ -260,7 +315,9 @@ fun HealthIndia360BentoScreen(
             }
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer { alpha = heroReveal.value },
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -278,14 +335,24 @@ fun HealthIndia360BentoScreen(
 
             // 3x3 Bento Grid (wraps cleanly to 2-col under large font scale)
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                tiles.chunked(columns).forEach { rowTiles ->
+                rowChunks.forEachIndexed { rowIdx, rowTiles ->
+                    val rowProgress = rowReveals.getOrNull(rowIdx)?.value ?: 1f
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer {
+                                alpha = rowProgress
+                                translationY = (1f - rowProgress) * 14.dp.toPx()
+                                val s = 0.96f + 0.04f * rowProgress
+                                scaleX = s
+                                scaleY = s
+                            },
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         rowTiles.forEach { tile ->
                             BentoGridCard(
                                 spec = tile,
+                                animationBudget = budget,
                                 onClick = { onOpenTile(tile.target) },
                                 modifier = Modifier.weight(1f)
                             )
@@ -305,6 +372,7 @@ fun HealthIndia360BentoScreen(
 @Composable
 private fun BentoGridCard(
     spec: BentoTileSpec,
+    animationBudget: AnimationBudget,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -329,18 +397,43 @@ private fun BentoGridCard(
         MaterialTheme.colorScheme.onPrimaryContainer
     }
 
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed && animationBudget != AnimationBudget.NONE) 0.97f else 1f,
+        animationSpec = if (animationBudget == AnimationBudget.NONE) snap() else AppMotion.pressSpring(),
+        label = "bentoPressScale"
+    )
+    val animatedProgress by animateFloatAsState(
+        targetValue = spec.progress ?: 0f,
+        animationSpec = when (animationBudget) {
+            AnimationBudget.NONE -> snap()
+            AnimationBudget.REDUCED -> tween(120)
+            AnimationBudget.FULL -> spring(stiffness = 260f, dampingRatio = 0.85f)
+        },
+        label = "bentoTileProgress"
+    )
+
     Card(
         colors = CardDefaults.cardColors(containerColor = containerColor),
         shape = RoundedCornerShape(20.dp),
         modifier = modifier
             .heightIn(min = 122.dp)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
             .border(
                 width = 1.dp,
                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
                 shape = RoundedCornerShape(20.dp)
             )
             .clip(RoundedCornerShape(20.dp))
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClick = onClick
+            )
             .testTag(spec.testTag)
     ) {
         Column(
@@ -392,7 +485,7 @@ private fun BentoGridCard(
 
             if (spec.progress != null) {
                 LinearProgressIndicator(
-                    progress = { spec.progress },
+                    progress = { animatedProgress },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(4.dp)
