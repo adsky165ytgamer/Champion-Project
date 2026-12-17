@@ -111,11 +111,48 @@ class DownCredentialManager(
         nonce: String?,
         autoSelectEnabled: Boolean
     ): DownCredentialResult {
-        // This is an explicit user-facing Google sign-in button. The generic
-        // GetGoogleIdOption path can return NoCredentialException on Android
-        // when the account has not previously authorized this app, without
-        // opening the account chooser. GetSignInWithGoogleOption is the Android
-        // Credential Manager flow intended for first-time Google sign-in.
+        // Project Down's documented two-step flow: allow silent/authorized
+        // accounts first, then allow every Google account for first-time auth.
+        val authorizedResult = signIn(
+            activityContext = activityContext,
+            request = DownSignInRequest(
+                includePasswords = false,
+                preferImmediatelyAvailableCredentials = false,
+                googleSignIn = DownGoogleSignInConfig(
+                    serverClientId = serverClientId,
+                    filterByAuthorizedAccounts = true,
+                    autoSelectEnabled = autoSelectEnabled,
+                    nonce = nonce
+                )
+            )
+        )
+
+        if (authorizedResult !is DownCredentialResult.NoCredentials) {
+            return authorizedResult
+        }
+
+        val allAccountsResult = signIn(
+            activityContext = activityContext,
+            request = DownSignInRequest(
+                includePasswords = false,
+                preferImmediatelyAvailableCredentials = false,
+                googleSignIn = DownGoogleSignInConfig(
+                    serverClientId = serverClientId,
+                    filterByAuthorizedAccounts = false,
+                    autoSelectEnabled = false,
+                    nonce = nonce
+                )
+            )
+        )
+
+        if (allAccountsResult !is DownCredentialResult.NoCredentials) {
+            return allAccountsResult
+        }
+
+        // Some Android Credential Manager/provider combinations still return
+        // NoCredentialException for GetGoogleIdOption when the user has never
+        // authorized the app. Fall back to the explicit native Google button,
+        // which is designed to start first-time Google sign-in.
         return signIn(
             activityContext = activityContext,
             request = DownSignInRequest(
@@ -124,7 +161,7 @@ class DownCredentialManager(
                 googleSignIn = DownGoogleSignInConfig(
                     serverClientId = serverClientId,
                     filterByAuthorizedAccounts = false,
-                    autoSelectEnabled = autoSelectEnabled,
+                    autoSelectEnabled = false,
                     nonce = nonce,
                     useExplicitGoogleButton = true
                 )
