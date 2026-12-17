@@ -8,72 +8,12 @@ import org.json.JSONObject
  * Local SharedPreferences + JSON repository for Medicine features
  * (Bills, Medication Reminders, and last OCR Strip Scan).
  *
- * Pre-seeds sensible Indian demo records once on first install so every Medicine
- * screen opens immediately ready for a live demo, while persisting user edits cleanly.
+ * Starts clean with zero fake/seeded data; only real user records and
+ * non-destructively merged cloud sync records are stored here.
  */
 class MedicineRepository(context: Context) {
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-
-    init {
-        ensureSeededOnce()
-    }
-
-    @Synchronized
-    private fun ensureSeededOnce() {
-        if (prefs.getBoolean(KEY_SEEDED, false)) return
-        val today = TimeUtil.todayStr()
-        val initialBills = listOf(
-            MedicineBill(
-                id = "bill_seed_1",
-                title = "Dolo 650 mg + ORS Pack",
-                pharmacyName = "Apollo Pharmacy 24x7",
-                amountInr = 145.0,
-                date = today,
-                category = "Fever & Hydration"
-            ),
-            MedicineBill(
-                id = "bill_seed_2",
-                title = "Vitamin D3 60K Weekly",
-                pharmacyName = "MedPlus Care Store",
-                amountInr = 210.0,
-                date = today,
-                category = "Supplement"
-            )
-        )
-        val initialReminders = listOf(
-            MedicineReminder(
-                id = "rem_seed_1",
-                medicineName = "Dolo 650 mg",
-                dosage = "1 tablet",
-                time = "08:30",
-                scheduleNote = "After breakfast",
-                enabled = true,
-                takenToday = false
-            ),
-            MedicineReminder(
-                id = "rem_seed_2",
-                medicineName = "Shelcal 500 mg",
-                dosage = "1 tablet",
-                time = "13:30",
-                scheduleNote = "After lunch",
-                enabled = true,
-                takenToday = true
-            ),
-            MedicineReminder(
-                id = "rem_seed_3",
-                medicineName = "Pan-D Capsule",
-                dosage = "1 capsule",
-                time = "20:00",
-                scheduleNote = "Before dinner",
-                enabled = false,
-                takenToday = false
-            )
-        )
-        saveBills(initialBills)
-        saveReminders(initialReminders)
-        prefs.edit().putBoolean(KEY_SEEDED, true).apply()
-    }
 
     fun getBills(): List<MedicineBill> {
         val raw = prefs.getString(KEY_BILLS, null) ?: return emptyList()
@@ -103,7 +43,7 @@ class MedicineRepository(context: Context) {
         saveBills(getBills().filterNot { it.id == id })
     }
 
-    private fun saveBills(bills: List<MedicineBill>) {
+    fun saveBills(bills: List<MedicineBill>) {
         val arr = JSONArray()
         for (b in bills) {
             arr.put(
@@ -163,7 +103,7 @@ class MedicineRepository(context: Context) {
         saveReminders(getReminders().filterNot { it.id == id })
     }
 
-    private fun saveReminders(reminders: List<MedicineReminder>) {
+    fun saveReminders(reminders: List<MedicineReminder>) {
         val arr = JSONArray()
         for (r in reminders) {
             arr.put(
@@ -181,14 +121,18 @@ class MedicineRepository(context: Context) {
         prefs.edit().putString(KEY_REMINDERS, arr.toString()).apply()
     }
 
-    fun resetDemoData() {
-        prefs.edit().putBoolean(KEY_SEEDED, false).apply()
-        ensureSeededOnce()
+    fun clearAllLocalRecords() {
+        prefs.edit()
+            .remove(KEY_BILLS)
+            .remove(KEY_REMINDERS)
+            .apply()
     }
+
+    /** Kept as a no-op alias so existing UI buttons do not break compilation. */
+    fun resetDemoData() = clearAllLocalRecords()
 
     companion object {
         private const val PREFS_NAME = "healthindia360_medicine_prefs"
-        private const val KEY_SEEDED = "medicine_seeded_v1"
         private const val KEY_BILLS = "medicine_bills_json"
         private const val KEY_REMINDERS = "medicine_reminders_json"
     }

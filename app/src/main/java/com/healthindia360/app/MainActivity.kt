@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.union
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -56,6 +57,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -69,6 +71,8 @@ import com.healthindia360.app.data.Intensity
 import com.healthindia360.app.data.TimeUtil
 import com.healthindia360.app.data.WalkType
 import com.healthindia360.app.ui.BentoTarget
+import com.healthindia360.app.ui.CloudSyncScreen
+import com.healthindia360.app.ui.CloudSyncViewModel
 import com.healthindia360.app.ui.BillTrackerSection
 import com.healthindia360.app.ui.ExerciseContent
 import com.healthindia360.app.ui.ExerciseViewModel
@@ -100,6 +104,7 @@ class MainActivity : ComponentActivity() {
     private val sleepViewModel: SleepViewModel by viewModels()
     private val insightsViewModel: InsightsViewModel by viewModels()
     private val medicineViewModel: MedicineViewModel by viewModels()
+    private val cloudSyncViewModel: CloudSyncViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val splashScreen = installSplashScreen()
@@ -147,7 +152,8 @@ class MainActivity : ComponentActivity() {
                         exerciseViewModel = exerciseViewModel,
                         sleepViewModel = sleepViewModel,
                         insightsViewModel = insightsViewModel,
-                        medicineViewModel = medicineViewModel
+                        medicineViewModel = medicineViewModel,
+                        cloudSyncViewModel = cloudSyncViewModel
                     )
                 }
             }
@@ -161,6 +167,7 @@ class MainActivity : ComponentActivity() {
         exerciseViewModel.refresh()
         sleepViewModel.refresh()
         medicineViewModel.refresh()
+        cloudSyncViewModel.refresh()
         insightsViewModel.refresh(allowAiRefinement = false)
     }
 
@@ -179,11 +186,13 @@ private fun HealthIndia360Root(
     exerciseViewModel: ExerciseViewModel,
     sleepViewModel: SleepViewModel,
     insightsViewModel: InsightsViewModel,
-    medicineViewModel: MedicineViewModel
+    medicineViewModel: MedicineViewModel,
+    cloudSyncViewModel: CloudSyncViewModel
 ) {
     var topTab by rememberSaveable { mutableStateOf(0) } // 0=Home(Bento), 1=Fitness, 2=Medicine, 3=Insights
     var fitnessSubTab by rememberSaveable { mutableStateOf(0) } // 0=Water, 1=Steps, 2=Exercise, 3=Sleep
     var medicineSubTab by rememberSaveable { mutableStateOf(0) } // 0=OCR, 1=Bills, 2=Reminders, 3=Pharmacies
+    var showCloudSync by rememberSaveable { mutableStateOf(false) }
 
     val waterState by waterViewModel.state.collectAsStateWithLifecycle()
     val stepsState by stepsViewModel.state.collectAsStateWithLifecycle()
@@ -191,9 +200,12 @@ private fun HealthIndia360Root(
     val sleepState by sleepViewModel.state.collectAsStateWithLifecycle()
     val insightsState by insightsViewModel.state.collectAsStateWithLifecycle()
     val medicineState by medicineViewModel.state.collectAsStateWithLifecycle()
+    val syncState by cloudSyncViewModel.state.collectAsStateWithLifecycle()
+    val authFeedbackEvent by cloudSyncViewModel.feedbackEvent.collectAsStateWithLifecycle()
+    val activityContext = LocalContext.current
 
-    BackHandler(enabled = topTab != 0) {
-        topTab = 0
+    BackHandler(enabled = showCloudSync || topTab != 0) {
+        if (showCloudSync) showCloudSync = false else topTab = 0
     }
 
     LaunchedEffect(topTab) {
@@ -219,7 +231,7 @@ private fun HealthIndia360Root(
     )
     val useRail = adaptiveSpec.widthSizeClass != WindowWidthSizeClass.Compact
 
-    val topBarTitle = when (topTab) {
+    val topBarTitle = if (showCloudSync) "Cloud & Account Sync" else when (topTab) {
         0 -> "HealthIndia360"
         1 -> when (fitnessSubTab) {
             0 -> "Fitness · Water"
@@ -243,12 +255,12 @@ private fun HealthIndia360Root(
                 navigationIcon = {
                     val useAnim = adaptiveSpec.animationBudget != AnimationBudget.NONE
                     AnimatedVisibility(
-                        visible = topTab != 0,
+                        visible = showCloudSync || topTab != 0,
                         enter = if (useAnim) fadeIn(tween(150)) + expandHorizontally(tween(150)) else androidx.compose.animation.EnterTransition.None,
                         exit = if (useAnim) fadeOut(tween(110)) + shrinkHorizontally(tween(110)) else androidx.compose.animation.ExitTransition.None
                     ) {
                         IconButton(
-                            onClick = { topTab = 0 },
+                            onClick = { if (showCloudSync) showCloudSync = false else topTab = 0 },
                             modifier = Modifier.testTag("top_back_to_bento")
                         ) {
                             Icon(
@@ -272,6 +284,19 @@ private fun HealthIndia360Root(
                         )
                     }
                 },
+                actions = {
+                    if (!showCloudSync) {
+                        IconButton(
+                            onClick = { showCloudSync = true },
+                            modifier = Modifier.testTag("top_open_cloud_sync")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AccountCircle,
+                                contentDescription = "Cloud & Account Sync"
+                            )
+                        }
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
                     titleContentColor = MaterialTheme.colorScheme.onSurface
@@ -279,7 +304,7 @@ private fun HealthIndia360Root(
             )
         },
         bottomBar = {
-            if (!useRail) {
+            if (!useRail && !showCloudSync) {
                 NavigationBar(
                     windowInsets = WindowInsets.navigationBars
                 ) {
@@ -303,7 +328,7 @@ private fun HealthIndia360Root(
                 .consumeWindowInsets(padding)
                 .imePadding()
         ) {
-            if (useRail) {
+            if (useRail && !showCloudSync) {
                 NavigationRail(modifier = Modifier.fillMaxHeight()) {
                     navItems.forEachIndexed { index, (label, icon) ->
                         NavigationRailItem(
@@ -316,7 +341,23 @@ private fun HealthIndia360Root(
                     }
                 }
             }
-            AnimatedContent(
+            if (showCloudSync) {
+                CloudSyncScreen(
+                    state = syncState,
+                    authFeedback = authFeedbackEvent,
+                    animationBudget = adaptiveSpec.animationBudget,
+                    onSignInClick = { cloudSyncViewModel.signInWithGoogle(activityContext) },
+                    onSwitchAccountClick = { cloudSyncViewModel.switchAccount(activityContext) },
+                    onSyncNowClick = { cloudSyncViewModel.syncNow() },
+                    onSignOutClick = { cloudSyncViewModel.signOut() },
+                    onClearCloudCopyClick = { cloudSyncViewModel.clearCloudCopy() },
+                    onAutoSyncToggle = { cloudSyncViewModel.setAutoSyncEnabled(it) },
+                    onWifiOnlyToggle = { cloudSyncViewModel.setWifiOnlyEnabled(it) },
+                    onFcmNudgeToggle = { cloudSyncViewModel.setFcmNudgeEnabled(it) },
+                    onDismissAuthFeedback = { cloudSyncViewModel.dismissAuthFeedback() },
+                    modifier = Modifier.weight(1f).fillMaxHeight()
+                )
+            } else AnimatedContent(
                 targetState = topTab,
                 transitionSpec = { AppMotion.topLevelTransform(adaptiveSpec.animationBudget, this) },
                 label = "topTabTransition",
@@ -382,7 +423,8 @@ private fun HealthIndia360Root(
                         subTab = medicineSubTab,
                         animationBudget = adaptiveSpec.animationBudget,
                         onSelectSubTab = { medicineSubTab = it },
-                        medicineViewModel = medicineViewModel
+                        medicineViewModel = medicineViewModel,
+                        cloudSyncViewModel = cloudSyncViewModel
                     )
                     else -> InsightsContent(
                         vm = insightsViewModel,
@@ -453,7 +495,8 @@ private fun MedicineHubContainer(
     subTab: Int,
     animationBudget: AnimationBudget,
     onSelectSubTab: (Int) -> Unit,
-    medicineViewModel: MedicineViewModel
+    medicineViewModel: MedicineViewModel,
+    cloudSyncViewModel: CloudSyncViewModel
 ) {
     val labels = listOf("OCR", "Bills", "Alerts", "Map")
     Column(modifier = Modifier.fillMaxSize()) {

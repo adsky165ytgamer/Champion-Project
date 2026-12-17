@@ -2,10 +2,16 @@ package com.healthindia360.app
 
 import android.app.Application
 import android.content.ComponentCallbacks2
+import com.healthindia360.app.sync.FirebaseAuthGateway
+import com.healthindia360.app.sync.FirebaseSyncTransport
+import com.healthindia360.app.sync.HealthSyncManager
 import com.projectdown.stack.adaptive.DeviceProfileEngine
+import com.projectdown.stack.adaptive.DownUiAuthFeedback
 import com.projectdown.stack.adaptive.PreflightSystemScanner
 import com.projectdown.stack.ai.DownAiPipeline
 import com.projectdown.stack.ai.DownSharedAiPool
+import com.projectdown.stack.core.credentials.DownAuthDeclaration
+import com.projectdown.stack.core.credentials.DownAuthId
 import com.projectdown.stack.optimizer.DownOptimizer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,11 +39,38 @@ class HealthIndia360App : Application() {
     lateinit var downAiPipeline: DownAiPipeline
         private set
 
+    lateinit var authFeedback: DownUiAuthFeedback
+        private set
+
+    lateinit var syncManager: HealthSyncManager
+        private set
+
+    lateinit var firebaseAuthGateway: FirebaseAuthGateway
+        private set
+
     override fun onCreate() {
         super.onCreate()
         downOptimizer = DownOptimizer(this)
         downAiPool = DownSharedAiPool(this, downOptimizer)
         downAiPipeline = DownAiPipeline(downAiPool)
+
+        authFeedback = DownUiAuthFeedback()
+        DownAuthId.declare(
+            context = this,
+            declaration = DownAuthDeclaration(
+                appName = getString(R.string.app_name),
+                googleServerClientId = getString(R.string.google_web_client_id),
+                enablePasskeys = true,
+                enablePasswordManager = true,
+                enableRestoreCredentials = true,
+                backend = null
+            )
+        )
+        firebaseAuthGateway = FirebaseAuthGateway()
+        syncManager = HealthSyncManager(
+            context = this,
+            transport = FirebaseSyncTransport()
+        )
 
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
             runCatching {

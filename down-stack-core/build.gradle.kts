@@ -39,6 +39,8 @@ dependencies {
     api(libs.androidx.documentfile)
     api(libs.androidx.work.runtime.ktx)
     api(libs.androidx.credentials)
+    api(libs.androidx.credentials.play.services.auth)
+    api(libs.googleid)
     api(libs.androidx.biometric)
     api(libs.okhttp)
     api(libs.kotlinx.coroutines.android)

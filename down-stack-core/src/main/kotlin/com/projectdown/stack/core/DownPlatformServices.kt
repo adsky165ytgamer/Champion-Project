@@ -5,6 +5,10 @@ import androidx.biometric.BiometricManager
 import androidx.credentials.CredentialManager
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
+import com.projectdown.stack.core.credentials.DownAuthPipeline
+import com.projectdown.stack.core.credentials.DownCredentialClient
+import com.projectdown.stack.core.credentials.DownCredentialManager
+import com.projectdown.stack.core.credentials.DownOidcClient
 
 data class PlayServicesStatus(
     val isAvailable: Boolean,
@@ -13,13 +17,25 @@ data class PlayServicesStatus(
 )
 
 /**
- * Mediates Google Play Services availability checks, CredentialManager (passkeys/passwords),
- * and Biometric hardware availability.
+ * Mediates Google Play Services availability checks, Project Down v3 unified CredentialManager
+ * (passkeys/passwords/Google Sign-In/Restore Credentials), native OIDC, and Biometric hardware checks.
  */
 class DownPlatformServices(private val context: Context) {
 
     val credentialManager: CredentialManager by lazy {
         CredentialManager.create(context)
+    }
+
+    val credentials: DownCredentialClient by lazy {
+        DownCredentialManager(context, credentialManager)
+    }
+
+    val oidc: DownOidcClient by lazy {
+        DownOidcClient()
+    }
+
+    val authPipeline: DownAuthPipeline by lazy {
+        DownAuthPipeline(credentials, oidc)
     }
 
     fun checkPlayServices(): PlayServicesStatus {
