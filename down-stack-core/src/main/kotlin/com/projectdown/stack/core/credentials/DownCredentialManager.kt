@@ -111,32 +111,22 @@ class DownCredentialManager(
         nonce: String?,
         autoSelectEnabled: Boolean
     ): DownCredentialResult {
-        val authorizedResult = signIn(
-            activityContext = activityContext,
-            request = DownSignInRequest(
-                includePasswords = false,
-                googleSignIn = DownGoogleSignInConfig(
-                    serverClientId = serverClientId,
-                    filterByAuthorizedAccounts = true,
-                    autoSelectEnabled = autoSelectEnabled,
-                    nonce = nonce
-                )
-            )
-        )
-
-        if (authorizedResult !is DownCredentialResult.NoCredentials) {
-            return authorizedResult
-        }
-
+        // This is an explicit user-facing Google sign-in button. The generic
+        // GetGoogleIdOption path can return NoCredentialException on Android
+        // when the account has not previously authorized this app, without
+        // opening the account chooser. GetSignInWithGoogleOption is the Android
+        // Credential Manager flow intended for first-time Google sign-in.
         return signIn(
             activityContext = activityContext,
             request = DownSignInRequest(
                 includePasswords = false,
+                preferImmediatelyAvailableCredentials = false,
                 googleSignIn = DownGoogleSignInConfig(
                     serverClientId = serverClientId,
                     filterByAuthorizedAccounts = false,
-                    autoSelectEnabled = false,
-                    nonce = nonce
+                    autoSelectEnabled = autoSelectEnabled,
+                    nonce = nonce,
+                    useExplicitGoogleButton = true
                 )
             )
         )
