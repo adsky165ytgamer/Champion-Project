@@ -9,10 +9,13 @@ import com.healthindia360.app.sync.HealthSyncManager
 import com.healthindia360.app.sync.SyncMenuUiState
 import com.projectdown.stack.adaptive.DownAuthAdaptiveConfig
 import com.projectdown.stack.adaptive.DownAuthFeedbackEvent
+import com.projectdown.stack.adaptive.NextStepAdvisor
 import com.projectdown.stack.adaptive.DownUiAuthFeedback
 import com.projectdown.stack.core.credentials.DownAuthErrorSource
+import com.projectdown.stack.core.credentials.DownAuthException
 import com.projectdown.stack.core.credentials.DownAuthId
 import com.projectdown.stack.core.credentials.DownAuthOutcome
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
@@ -82,6 +85,24 @@ class CloudSyncViewModel(application: Application) : AndroidViewModel(applicatio
         return true
     }
 
+    private fun reportAuthFailure(
+        source: DownAuthErrorSource,
+        code: String,
+        message: String,
+        recoverable: Boolean = true,
+        cause: Throwable? = null
+    ) {
+        val error = DownAuthException(
+            source = source,
+            code = code,
+            message = message,
+            isRecoverable = recoverable,
+            cause = cause
+        )
+        authFeedback.report(error, NextStepAdvisor().adviseAuthFailure(error))
+        syncManager.refreshUiState(errorMessage = message)
+    }
+
     fun signInWithGoogle(activityContext: Context) {
         if (authInFlight) return
         authFeedback.clear()
@@ -115,19 +136,39 @@ class CloudSyncViewModel(application: Application) : AndroidViewModel(applicatio
                                 syncManager.syncNow(reason = "sign_in")
                             }
                             .onFailure { error ->
-                                syncManager.refreshUiState(
-                                    errorMessage = error.message ?: "Firebase sign-in failed."
+                                reportAuthFailure(
+                                    source = DownAuthErrorSource.FIREBASE,
+                                    code = "FIREBASE_SIGN_IN_FAILED",
+                                    message = error.message ?: "Firebase sign-in failed.",
+                                    cause = error
                                 )
                             }
                     }
                     DownAuthOutcome.Cancelled -> Unit
                     DownAuthOutcome.NoCredentials -> {
-                        syncManager.refreshUiState(errorMessage = "No Google account found on this device.")
+                        reportAuthFailure(
+                            source = DownAuthErrorSource.GOOGLE_SIGN_IN,
+                            code = "NO_GOOGLE_CREDENTIALS",
+                            message = "No Google account was returned. Choose an account and try again."
+                        )
                     }
                     is DownAuthOutcome.Error -> {
+                        authFeedback.report(
+                            outcome.error,
+                            NextStepAdvisor().adviseAuthFailure(outcome.error)
+                        )
                         syncManager.refreshUiState(errorMessage = outcome.error.message)
                     }
                 }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                reportAuthFailure(
+                    source = DownAuthErrorSource.GOOGLE_SIGN_IN,
+                    code = "GOOGLE_SIGN_IN_UNEXPECTED_FAILURE",
+                    message = error.message ?: "Google Sign-In failed before completing.",
+                    cause = error
+                )
             } finally {
                 authInFlight = false
             }
@@ -167,11 +208,35 @@ class CloudSyncViewModel(application: Application) : AndroidViewModel(applicatio
                             syncManager.syncNow(reason = "account_switch")
                         }
                         .onFailure { error ->
-                            syncManager.refreshUiState(
-                                errorMessage = error.message ?: "Firebase account switch failed."
+                            reportAuthFailure(
+                                source = DownAuthErrorSource.FIREBASE,
+                                code = "FIREBASE_ACCOUNT_SWITCH_FAILED",
+                                message = error.message ?: "Firebase account switch failed.",
+                                cause = error
                             )
                         }
+                } else if (outcome is DownAuthOutcome.NoCredentials) {
+                    reportAuthFailure(
+                        source = DownAuthErrorSource.GOOGLE_SIGN_IN,
+                        code = "NO_GOOGLE_CREDENTIALS",
+                        message = "No Google account was returned. Choose an account and try again."
+                    )
+                } else if (outcome is DownAuthOutcome.Error) {
+                    authFeedback.report(
+                        outcome.error,
+                        NextStepAdvisor().adviseAuthFailure(outcome.error)
+                    )
+                    syncManager.refreshUiState(errorMessage = outcome.error.message)
                 }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                reportAuthFailure(
+                    source = DownAuthErrorSource.GOOGLE_SIGN_IN,
+                    code = "GOOGLE_ACCOUNT_SWITCH_UNEXPECTED_FAILURE",
+                    message = error.message ?: "Google account switching failed.",
+                    cause = error
+                )
             } finally {
                 authInFlight = false
             }

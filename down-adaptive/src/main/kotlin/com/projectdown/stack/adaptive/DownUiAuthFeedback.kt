@@ -8,6 +8,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import com.projectdown.stack.core.credentials.DownAuthErrorSource
 import com.projectdown.stack.core.credentials.DownAuthException
 import com.projectdown.stack.core.credentials.DownAuthOutcome
+import com.projectdown.stack.core.credentials.DownCredentialResult
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -46,6 +47,20 @@ class DownUiAuthFeedback {
 
     fun reportIntercepted(intercepted: DownAdaptiveAuthInterceptedException) {
         report(error = intercepted.authError, nextStep = intercepted.nextStep)
+    }
+
+    /** Emits the same structured feedback used by the documented runtime API. */
+    fun reportResultFailure(failure: DownCredentialResult.Failure) {
+        val authError = DownAuthException(
+            source = DownAuthErrorSource.CREDENTIAL_MANAGER,
+            code = failure.code.name,
+            message = failure.message,
+            cause = failure.cause
+        )
+        report(
+            error = authError,
+            nextStep = NextStepAdvisor().adviseAuthFailure(authError)
+        )
     }
 
     suspend fun runGuardedAuth(
