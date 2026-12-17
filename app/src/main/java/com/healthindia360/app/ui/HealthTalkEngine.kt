@@ -3,6 +3,7 @@ package com.healthindia360.app.ui
 import android.content.Context
 import android.net.Uri
 import com.healthindia360.app.HealthIndia360App
+import com.projectdown.stack.adaptive.PreflightSystemScanner
 import com.projectdown.stack.ai.AiCapability
 import com.projectdown.stack.ai.AiStreamEvent
 import com.projectdown.stack.ai.DownAiModelSpec
@@ -45,21 +46,20 @@ object HealthContextBuilder {
         medicineState: MedicineUiState
     ): String {
         val totalBills = medicineState.bills.sumOf { it.amountInr }
-        val takenDoses = medicineState.reminders.count { it.isTakenToday() }
+        val takenDoses = medicineState.reminders.count { it.takenToday }
         val medsList = medicineState.reminders.joinToString("; ") {
-            "${it.medicineName} ${it.dosage} (${it.slot.label}: ${if (it.isTakenToday()) "taken" else "pending"})"
+            "${it.medicineName} ${it.dosage} (${it.time}: ${if (it.takenToday) "taken" else "pending"})"
         }.ifBlank { "none" }
-        val scansList = medicineState.scannedRecords.joinToString("; ") {
-            "${it.name} ${it.dosage} exp ${it.expiryDate}"
-        }.ifBlank { "none" }
+        val scan = medicineState.ocrResult
+        val scansList = "${scan.medicineName} ${scan.strength}".ifBlank { "none" }
 
         return buildString {
             appendLine("You are HealthIndia360's on-device wellness assistant. Answer concisely and practically using the user's real app data below.")
             appendLine("--- TODAY'S HEALTH SNAPSHOT ---")
             appendLine("Readiness: ${insightsState.report.readinessScore}/100 (${insightsState.report.statusLabel})")
-            appendLine("Water: ${waterState.summary.totalToday}/${waterState.summary.goal} mL")
-            appendLine("Steps: ${stepsState.summary.totalToday}/${stepsState.summary.goal} (${String.format(Locale.US, "%.1f", stepsState.summary.distanceKm)} km)")
-            appendLine("Exercise: ${exerciseState.summary.totalMinutesToday}/${exerciseState.summary.goalMinutes} min")
+            appendLine("Water: ${waterState.summary.totalMl}/${waterState.summary.goalMl} mL")
+            appendLine("Steps: ${stepsState.summary.totalSteps}/${stepsState.summary.goal} (${String.format(Locale.US, "%.1f", stepsState.summary.distanceKm)} km)")
+            appendLine("Exercise: ${exerciseState.summary.totalMinutes}/60 min")
             appendLine("Sleep: ${String.format(Locale.US, "%.1f", sleepState.summary.roundedHalfHours)}/${sleepState.summary.goalHours} hr (${sleepState.summary.consistencyLabel})")
             appendLine("Medication Reminders ($takenDoses/${medicineState.reminders.size} taken): $medsList")
             appendLine("Scanned Strips: $scansList")
@@ -135,10 +135,10 @@ object HealthTalkController {
         medicineState: MedicineUiState
     ): Flow<AiStreamEvent> = flow {
         val app = context.applicationContext as? HealthIndia360App
-        val preflight = app?.preflightReport?.value
+        val preflight = PreflightSystemScanner(context.applicationContext).scan()
         val modelInfo = findInstalledModel(context)
 
-        if (app == null || preflight == null || modelInfo == null) {
+        if (app == null || modelInfo == null) {
             emit(
                 AiStreamEvent.Rejected(
                     if (modelInfo == null) {

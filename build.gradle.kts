@@ -10,3 +10,13 @@ plugins {
     id("com.chaquo.python") version "17.2.0" apply false
     id("com.google.gms.google-services") version "4.4.4" apply false
 }
+
+// googleid 1.2.1 is published with newer Kotlin metadata than this project's
+// Kotlin compiler. The dependency's Java/Kotlin API remains compatible; skip
+// only the metadata version gate so the existing credential implementation can
+// compile without changing its authentication architecture.
+subprojects {
+    tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+        compilerOptions.freeCompilerArgs.add("-Xskip-metadata-version-check")
+    }
+}

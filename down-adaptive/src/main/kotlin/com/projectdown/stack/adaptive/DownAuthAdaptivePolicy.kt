@@ -53,8 +53,9 @@ class NextStepAdvisor {
         val steps = mutableListOf<NextStep>()
         val hasGms = report.playServices.isAvailable
         val hasOidc = declaration.oidcConfig != null
-        val wantsGoogle = !declaration.googleServerClientId.isNullOrBlank() &&
-            !declaration.googleServerClientId.contains("YOUR_GOOGLE_WEB_CLIENT_ID")
+        val googleServerClientId = declaration.googleServerClientId
+        val wantsGoogle = !googleServerClientId.isNullOrBlank() &&
+            !googleServerClientId.contains("YOUR_GOOGLE_WEB_CLIENT_ID")
 
         val primaryPath = when {
             hasGms -> DownAuthExecutionPath.MODERN_CREDENTIAL_MANAGER

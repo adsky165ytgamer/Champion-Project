@@ -127,7 +127,7 @@ class HealthSyncManager(
                     "You're offline. Changes are saved locally and will sync later."
                 }
                 _state.value = buildUiState(SyncStatus.OFFLINE, msg)
-                return@withLock Result.failure(IllegalStateException(msg))
+                return@withContext Result.failure(IllegalStateException(msg))
             }
 
             _state.value = buildUiState(SyncStatus.SYNCING, null)
@@ -136,7 +136,7 @@ class HealthSyncManager(
             val pullResult = transport.pullPayload(account.userId, meta.lastPullCursorEpochMs)
             val remotePayload = pullResult.getOrElse { err ->
                 _state.value = buildUiState(SyncStatus.ERROR, err.message ?: "Failed to pull cloud copy.")
-                return@withLock Result.failure(err)
+                return@withContext Result.failure(err)
             }
 
             var updatedCursor = meta.lastPullCursorEpochMs
@@ -162,7 +162,7 @@ class HealthSyncManager(
                 val pushResult = transport.pushPayload(account.userId, bytesToPush, pushVersion)
                 pushResult.getOrElse { err ->
                     _state.value = buildUiState(SyncStatus.ERROR, err.message ?: "Failed to push cloud copy.")
-                    return@withLock Result.failure(err)
+                    return@withContext Result.failure(err)
                 }
                 updatedCursor = maxOf(updatedCursor, pushVersion)
                 localDirty = false
@@ -203,14 +203,14 @@ class HealthSyncManager(
             if (!isOnline(meta.wifiOnlyEnabled)) {
                 val msg = "Connect to the internet to clear your cloud copy."
                 _state.value = buildUiState(SyncStatus.OFFLINE, msg)
-                return@withLock Result.failure(IllegalStateException(msg))
+                return@withContext Result.failure(IllegalStateException(msg))
             }
 
             _state.value = buildUiState(SyncStatus.SYNCING, null)
             val result = transport.clearCloudCopy(account.userId)
             result.getOrElse { err ->
                 _state.value = buildUiState(SyncStatus.ERROR, err.message ?: "Failed to clear cloud copy.")
-                return@withLock Result.failure(err)
+                return@withContext Result.failure(err)
             }
 
             accountStore.deletePrecompiledPayload(account.userId)

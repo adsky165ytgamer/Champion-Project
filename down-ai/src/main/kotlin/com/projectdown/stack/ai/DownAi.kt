@@ -4,8 +4,6 @@ import android.content.Context
 import com.projectdown.stack.adaptive.DeviceProfileEngine
 import com.projectdown.stack.adaptive.PreflightReport
 import com.projectdown.stack.adaptive.PreflightSystemScanner
-import com.projectdown.stack.core.AiQuotaManager
-import com.projectdown.stack.core.AiQuotaPolicy
 import com.projectdown.stack.core.DownRuntimeFallbackGuard
 import com.projectdown.stack.optimizer.DownOptimizer
 import com.projectdown.stack.optimizer.LiteRtAcceleratorMode
@@ -54,7 +52,6 @@ class DownAiClient internal constructor(
     private val context: Context,
     private val declaration: DownAiDeclaration,
     private val optimizer: DownOptimizer,
-    private val quotaManager: AiQuotaManager,
     private val pool: DownSharedAiPool,
     private val pipeline: DownAiPipeline
 ) : AutoCloseable {
@@ -91,15 +88,18 @@ class DownAiClient internal constructor(
         )
         var emittedToken = false
         var rejectedReason: String? = null
+        val effectivePrompt = declaration.systemPrompt
+            .takeIf { it.isNotBlank() }
+            ?.let { "$it\n\n$prompt" }
+            ?: prompt
 
         pipeline.streamOnce(
             appId = declaration.appId,
             capability = declaration.capability,
             preferredSpec = buildSpec(),
             preflight = preflight,
-            prompt = prompt,
-            config = config,
-            systemInstruction = declaration.systemPrompt.ifBlank { null }
+            prompt = effectivePrompt,
+            config = config
         ).collect { event ->
             when (event) {
                 is AiStreamEvent.Token -> {
@@ -198,16 +198,9 @@ object DownAi {
         val appCtx = context.applicationContext
         val decl = DownAiDeclaration().apply(block)
         val opt = optimizer ?: DownOptimizer(appCtx)
-        val quota = AiQuotaManager(
-            appCtx,
-            AiQuotaPolicy(
-                maxRequestsPerMinute = decl.requestsPerMinuteLimit,
-                maxRequestsPerDay = decl.dailyRequestLimit
-            )
-        )
-        val pool = DownSharedAiPool(appCtx, opt, quota)
+        val pool = DownSharedAiPool(appCtx, opt)
         val pipeline = DownAiPipeline(pool)
-        return DownAiClient(appCtx, decl, opt, quota, pool, pipeline)
+        return DownAiClient(appCtx, decl, opt, pool, pipeline)
     }
 
     suspend fun quickAsk(

@@ -146,7 +146,7 @@ class FirebaseSyncTransport(
                 } else {
                     val sizeBytes = (metadata.getLong("sizeBytes") ?: 0L).coerceAtLeast(1L)
                     val compressedBytes = payloadReference(userId)
-                        .getBytes(maxDownloadSizeBytes = maxOf(sizeBytes + 1024L, MAX_DOWNLOAD_BYTES))
+                        .getBytes(maxOf(sizeBytes + 1024L, MAX_DOWNLOAD_BYTES))
                         .await()
                     RemoteSyncPayload(userId, compressedBytes, versionTimestamp)
                 }
