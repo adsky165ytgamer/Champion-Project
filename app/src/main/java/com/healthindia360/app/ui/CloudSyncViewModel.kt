@@ -37,6 +37,30 @@ class CloudSyncViewModel(application: Application) : AndroidViewModel(applicatio
     @Volatile
     private var authInFlight = false
 
+    init {
+        restoreFirebaseSession()
+    }
+
+    /**
+     * Firebase Auth persists its user session across process restarts. Rebind
+     * the account-scoped sync manager before the user opens the sync screen so
+     * Firestore/Storage operations always use the authenticated Firebase UID.
+     * Project Down remains the Google credential authority; this path only
+     * restores the already-established Firebase session.
+     */
+    private fun restoreFirebaseSession() {
+        val firebaseUser = app.firebaseAuthGateway.currentUser ?: return
+        syncManager.bindSignedInAccount(
+            userId = firebaseUser.uid,
+            displayName = firebaseUser.displayName,
+            email = firebaseUser.email,
+            photoUrl = firebaseUser.photoUrl?.toString()
+        )
+        viewModelScope.launch {
+            syncManager.syncNow(reason = "session_restore")
+        }
+    }
+
     fun refresh() {
         syncManager.refreshUiState()
     }
