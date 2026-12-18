@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -60,6 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -110,7 +112,9 @@ fun CloudSyncScreen(
                     shape = RoundedCornerShape(22.dp),
                     color = MaterialTheme.colorScheme.errorContainer,
                     tonalElevation = 2.dp,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("auth_feedback_banner")
                 ) {
                     Row(
                         modifier = Modifier.padding(14.dp),
@@ -132,7 +136,8 @@ fun CloudSyncScreen(
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = feedback.nextStep?.detail ?: feedback.message,
+                                text = feedback.nextStep?.detail
+                                    ?: "${feedback.message} (code=${feedback.errorCode})",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onErrorContainer
                             )
@@ -250,7 +255,10 @@ fun CloudSyncScreen(
                         onClick = onSignInClick,
                         enabled = !isBusy,
                         shape = CircleShape,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("google_signin_button")
                     ) {
                         Icon(
                             imageVector = Icons.Filled.AccountCircle,

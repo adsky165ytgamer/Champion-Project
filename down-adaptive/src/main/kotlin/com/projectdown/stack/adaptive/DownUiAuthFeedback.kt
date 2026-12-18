@@ -49,6 +49,17 @@ class DownUiAuthFeedback {
         report(error = intercepted.authError, nextStep = intercepted.nextStep)
     }
 
+    /** Emits the same structured feedback from a failed Result. */
+    fun reportResultFailure(result: Result<*>) {
+        val error = result.exceptionOrNull() ?: return
+        if (error is DownAdaptiveAuthInterceptedException) {
+            reportIntercepted(error)
+            return
+        }
+        val (authError, nextStep) = DownAuthCrashGuard().classifyFailure(error)
+        report(error = authError, nextStep = nextStep)
+    }
+
     /** Emits the same structured feedback used by the documented runtime API. */
     fun reportResultFailure(failure: DownCredentialResult.Failure) {
         val authError = DownAuthException(

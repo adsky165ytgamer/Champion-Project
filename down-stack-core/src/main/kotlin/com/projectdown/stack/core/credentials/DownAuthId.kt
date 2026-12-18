@@ -24,6 +24,35 @@ class DownAuthException(
     override val cause: Throwable? = null
 ) : RuntimeException(message, cause)
 
+@DslMarker
+annotation class DownAuthDsl
+
+@DownAuthDsl
+class DownAuthDeclarationBuilder {
+    var appName: String = ""
+    var appSubtitle: String? = null
+    var googleServerClientId: String? = null
+    var enablePasskeys: Boolean = true
+    var enablePasswordManager: Boolean = true
+    var enableRestoreCredentials: Boolean = true
+    var oidcConfig: DownOidcConfig? = null
+    var backend: DownAuthBackend? = null
+
+    fun build(): DownAuthDeclaration {
+        require(appName.isNotBlank()) { "appName is required in DownAuthId.declare { ... }" }
+        return DownAuthDeclaration(
+            appName = appName,
+            appSubtitle = appSubtitle,
+            googleServerClientId = googleServerClientId,
+            enablePasskeys = enablePasskeys,
+            enablePasswordManager = enablePasswordManager,
+            enableRestoreCredentials = enableRestoreCredentials,
+            oidcConfig = oidcConfig,
+            backend = backend
+        )
+    }
+}
+
 data class DownAuthDeclaration(
     val appName: String,
     val appSubtitle: String? = null,
@@ -117,7 +146,7 @@ class DownAuthPipeline(
     suspend fun signInWithGoogle(
         activityContext: Context,
         nonce: String? = null,
-        autoSelectEnabled: Boolean = true
+        autoSelectEnabled: Boolean = false
     ): DownAuthOutcome {
         val config = currentDeclaration() ?: throw DownAuthException(
             source = DownAuthErrorSource.GOOGLE_SIGN_IN,
@@ -386,6 +415,21 @@ object DownAuthId {
     }
 
     internal fun sharedDeclaration(): DownAuthDeclaration? = sharedDecl
+
+    inline fun declare(
+        context: Context,
+        credentialClient: DownCredentialClient = DownCredentialManager(context.applicationContext),
+        oidcClient: DownOidcClient = DownOidcClient(),
+        block: DownAuthDeclarationBuilder.() -> Unit
+    ): DownAuthPipeline {
+        val declaration = DownAuthDeclarationBuilder().apply(block).build()
+        return declare(
+            context = context,
+            declaration = declaration,
+            credentialClient = credentialClient,
+            oidcClient = oidcClient
+        )
+    }
 
     fun declare(
         context: Context,

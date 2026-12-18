@@ -1,6 +1,9 @@
 package com.projectdown.stack.core.credentials
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
+import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CreatePasswordRequest
 import androidx.credentials.CreatePublicKeyCredentialRequest
@@ -82,6 +85,15 @@ class DownCredentialManager(
         activityContext: Context,
         request: DownSignInRequest
     ): DownCredentialResult {
+        val activeActivity = activityContext.findActiveActivity()
+        if (activeActivity == null) {
+            Log.e(TAG, "Cannot launch CredentialManager.getCredential without an active Activity context.")
+            return DownCredentialResult.Failure(
+                code = DownCredentialErrorCode.UNKNOWN,
+                message = "An active Activity context is required to show the Google Sign-In prompt."
+            )
+        }
+
         val options = buildCredentialOptions(request)
         if (options.isEmpty()) {
             return DownCredentialResult.Failure(
@@ -96,7 +108,7 @@ class DownCredentialManager(
             .build()
 
         return try {
-            val response = credentialManager.getCredential(activityContext, getRequest)
+            val response = credentialManager.getCredential(activeActivity, getRequest)
             mapCredential(response.credential)
         } catch (e: CancellationException) {
             throw e
@@ -111,9 +123,8 @@ class DownCredentialManager(
         nonce: String?,
         autoSelectEnabled: Boolean
     ): DownCredentialResult {
-        // Prefer the modern generic Google ID option for the bottom sheet. It
-        // supports both previously authorized and first-time accounts when
-        // filtering is disabled, without creating a second sign-in session.
+        // Step 1: Request GetGoogleIdOption with filterByAuthorizedAccounts=false
+        // and autoSelectEnabled=false so the modern Credential Manager bottom sheet appears first.
         val googleIdResult = signIn(
             activityContext = activityContext,
             request = DownSignInRequest(
@@ -122,22 +133,37 @@ class DownCredentialManager(
                 googleSignIn = DownGoogleSignInConfig(
                     serverClientId = serverClientId,
                     filterByAuthorizedAccounts = false,
-                    autoSelectEnabled = autoSelectEnabled,
-                    nonce = nonce
+                    autoSelectEnabled = false,
+                    nonce = nonce,
+                    useExplicitGoogleButton = false
                 )
             )
         )
 
-        if (googleIdResult !is DownCredentialResult.NoCredentials &&
-            googleIdResult !is DownCredentialResult.Failure
-        ) {
-            return googleIdResult
+        when (googleIdResult) {
+            is DownCredentialResult.Success -> return googleIdResult
+            DownCredentialResult.Cancelled -> return DownCredentialResult.Cancelled
+            is DownCredentialResult.Failure -> {
+                if (googleIdResult.code == DownCredentialErrorCode.GOOGLE_ID_PARSE_ERROR) {
+                    return googleIdResult
+                }
+                Log.w(
+                    TAG,
+                    "GetGoogleIdOption failed (${googleIdResult.code}: ${googleIdResult.message}); falling back to GetSignInWithGoogleOption.",
+                    googleIdResult.cause
+                )
+            }
+            DownCredentialResult.NoCredentials -> {
+                Log.w(
+                    TAG,
+                    "GetGoogleIdOption returned NoCredentialException; falling back to GetSignInWithGoogleOption."
+                )
+            }
         }
 
-        // Some Android Credential Manager/provider combinations fail to launch
-        // GetGoogleIdOption for first-time sign-in. Only then use the explicit
-        // native Google option, which is designed for that case.
-        return signIn(
+        // Step 2: Fallback to explicit GetSignInWithGoogleOption only when Step 1
+        // returned NoCredentials or failed with a non-cancellation provider error.
+        val explicitResult = signIn(
             activityContext = activityContext,
             request = DownSignInRequest(
                 includePasswords = false,
@@ -151,6 +177,15 @@ class DownCredentialManager(
                 )
             )
         )
+
+        return if (explicitResult is DownCredentialResult.NoCredentials &&
+            googleIdResult is DownCredentialResult.Failure
+        ) {
+            // Preserve the Step 1 provider failure instead of masking it behind generic NoCredentials.
+            googleIdResult
+        } else {
+            explicitResult
+        }
     }
 
     override suspend fun createPasskey(
@@ -339,6 +374,12 @@ class DownCredentialManager(
                 if (credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                     try {
                         val googleId = GoogleIdTokenCredential.createFrom(credential.data)
+                        if (googleId.idToken.isBlank()) {
+                            return DownCredentialResult.Failure(
+                                code = DownCredentialErrorCode.GOOGLE_ID_PARSE_ERROR,
+                                message = "Google Sign-In returned a blank ID token."
+                            )
+                        }
                         DownCredentialResult.Success.GoogleId(
                             uniqueId = googleId.uniqueId,
                             email = googleId.email,
@@ -390,16 +431,22 @@ class DownCredentialManager(
                 message = e.message ?: "Credential retrieval was interrupted.",
                 cause = e
             )
-            is GetCredentialException -> DownCredentialResult.Failure(
-                code = DownCredentialErrorCode.UNKNOWN,
-                message = e.message ?: "Credential retrieval failed.",
-                cause = e
-            )
-            else -> DownCredentialResult.Failure(
-                code = DownCredentialErrorCode.UNKNOWN,
-                message = e.message ?: "Unexpected credential retrieval error.",
-                cause = e
-            )
+            is GetCredentialException -> {
+                Log.w(TAG, "GetCredentialException type=${e.type}: ${e.message}", e)
+                DownCredentialResult.Failure(
+                    code = DownCredentialErrorCode.UNKNOWN,
+                    message = e.message?.takeIf { it.isNotBlank() } ?: "Credential retrieval failed (${e.type}).",
+                    cause = e
+                )
+            }
+            else -> {
+                Log.w(TAG, "Unexpected getCredential failure (${e::class.java.simpleName}): ${e.message}", e)
+                DownCredentialResult.Failure(
+                    code = DownCredentialErrorCode.UNKNOWN,
+                    message = e.message ?: "Unexpected credential retrieval error.",
+                    cause = e
+                )
+            }
         }
     }
 
@@ -430,7 +477,14 @@ class DownCredentialManager(
         }
     }
 
+    private tailrec fun Context.findActiveActivity(): Activity? = when (this) {
+        is Activity -> if (!isFinishing && !isDestroyed) this else null
+        is ContextWrapper -> baseContext.findActiveActivity()
+        else -> null
+    }
+
     private companion object {
+        const val TAG = "DownCredentialManager"
         const val RESTORE_SYNC_MARKER_FILENAME = "down_has_synced_restore_credential"
     }
 }

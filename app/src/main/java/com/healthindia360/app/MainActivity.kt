@@ -54,6 +54,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -202,7 +203,14 @@ private fun HealthIndia360Root(
     val medicineState by medicineViewModel.state.collectAsStateWithLifecycle()
     val syncState by cloudSyncViewModel.state.collectAsStateWithLifecycle()
     val authFeedbackEvent by cloudSyncViewModel.feedbackEvent.collectAsStateWithLifecycle()
-    val activityContext = LocalContext.current
+    val localContext = LocalContext.current
+    val syncContext = remember(localContext) {
+        var ctx: android.content.Context = localContext
+        while (ctx is android.content.ContextWrapper && ctx !is android.app.Activity) {
+            ctx = ctx.baseContext
+        }
+        ctx
+    }
 
     BackHandler(enabled = showCloudSync || topTab != 0) {
         if (showCloudSync) showCloudSync = false else topTab = 0
@@ -346,8 +354,8 @@ private fun HealthIndia360Root(
                     state = syncState,
                     authFeedback = authFeedbackEvent,
                     animationBudget = adaptiveSpec.animationBudget,
-                    onSignInClick = { cloudSyncViewModel.signInWithGoogle(activityContext) },
-                    onSwitchAccountClick = { cloudSyncViewModel.switchAccount(activityContext) },
+                    onSignInClick = { cloudSyncViewModel.signInWithGoogle(syncContext) },
+                    onSwitchAccountClick = { cloudSyncViewModel.switchAccount(syncContext) },
                     onSyncNowClick = { cloudSyncViewModel.syncNow() },
                     onSignOutClick = { cloudSyncViewModel.signOut() },
                     onClearCloudCopyClick = { cloudSyncViewModel.clearCloudCopy() },

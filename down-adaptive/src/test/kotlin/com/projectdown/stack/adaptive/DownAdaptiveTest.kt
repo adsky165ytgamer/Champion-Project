@@ -8,6 +8,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.coroutines.startCoroutine
 
 class DownAdaptiveTest {
 
@@ -110,5 +113,40 @@ class DownAdaptiveTest {
         assertEquals(AnimationBudget.REDUCED, decision.optimizationConfig.animationBudget)
         assertEquals(LiteRtAcceleratorMode.CPU, decision.optimizationConfig.liteRtAccelerator)
         assertEquals(1, decision.optimizationConfig.maxBackgroundWorkConcurrency)
+    }
+
+    @Test
+    fun `DownUiAuthFeedback surfaces Result failures and guarded auth exceptions with NextStep guidance`() {
+        val feedback = DownUiAuthFeedback()
+
+        feedback.reportResultFailure(
+            Result.failure<Unit>(IllegalStateException("Firebase credential exchange failed"))
+        )
+        val firstEvent = feedback.currentFeedback.value!!
+        assertEquals(com.projectdown.stack.core.credentials.DownAuthErrorSource.FIREBASE, firstEvent.source)
+        assertTrue(firstEvent.nextStep != null)
+
+        var guardedResult: com.projectdown.stack.core.credentials.DownAuthOutcome? = null
+        val block: suspend () -> com.projectdown.stack.core.credentials.DownAuthOutcome = {
+            feedback.runGuardedAuth(
+                adaptiveConfig = DownAuthAdaptiveConfig(preventAuthCrash = true),
+                sourceHint = com.projectdown.stack.core.credentials.DownAuthErrorSource.GOOGLE_SIGN_IN
+            ) {
+                throw com.projectdown.stack.core.credentials.DownAuthException(
+                    source = com.projectdown.stack.core.credentials.DownAuthErrorSource.GOOGLE_SIGN_IN,
+                    code = "DEVELOPER_ERROR",
+                    message = "SHA-1 mismatch"
+                )
+            }
+        }
+        val cont = object : Continuation<com.projectdown.stack.core.credentials.DownAuthOutcome> {
+            override val context = EmptyCoroutineContext
+            override fun resumeWith(result: Result<com.projectdown.stack.core.credentials.DownAuthOutcome>) {
+                guardedResult = result.getOrThrow()
+            }
+        }
+        block.startCoroutine(cont)
+        assertTrue(guardedResult is com.projectdown.stack.core.credentials.DownAuthOutcome.Error)
+        assertEquals("DEVELOPER_ERROR", feedback.currentFeedback.value?.errorCode)
     }
 }

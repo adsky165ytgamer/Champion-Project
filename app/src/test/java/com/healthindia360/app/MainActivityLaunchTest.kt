@@ -97,6 +97,14 @@ class MainActivityLaunchTest {
         composeRule.onNodeWithTag("medicine_subtab_map").performClick()
         composeRule.onNodeWithText("Medicine · Pharmacies").assertIsDisplayed()
         composeRule.onNodeWithText("Apollo Pharmacy 24x7").performScrollTo().assertIsDisplayed()
+
+        // 5. Cloud & Account Sync screen opens cleanly from TopAppBar and backs out cleanly
+        composeRule.onNodeWithTag("top_open_cloud_sync").performClick()
+        composeRule.onNodeWithTag("google_signin_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("top_back_to_bento").performClick()
+        composeRule.onNodeWithText("Medicine · Pharmacies").assertIsDisplayed()
+        composeRule.onNodeWithTag("top_back_to_bento").performClick()
+        composeRule.onNodeWithText("HealthIndia360").assertIsDisplayed()
     }
 
     @Test

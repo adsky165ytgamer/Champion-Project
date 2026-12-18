@@ -2,6 +2,7 @@ package com.healthindia360.app
 
 import android.app.Application
 import android.content.ComponentCallbacks2
+import com.google.firebase.FirebaseApp
 import com.healthindia360.app.sync.FirebaseAuthGateway
 import com.healthindia360.app.sync.FirebaseSyncTransport
 import com.healthindia360.app.sync.HealthSyncManager
@@ -10,7 +11,6 @@ import com.projectdown.stack.adaptive.DownUiAuthFeedback
 import com.projectdown.stack.adaptive.PreflightSystemScanner
 import com.projectdown.stack.ai.DownAiPipeline
 import com.projectdown.stack.ai.DownSharedAiPool
-import com.projectdown.stack.core.credentials.DownAuthDeclaration
 import com.projectdown.stack.core.credentials.DownAuthId
 import com.projectdown.stack.optimizer.DownOptimizer
 import kotlinx.coroutines.CoroutineScope
@@ -55,17 +55,15 @@ class HealthIndia360App : Application() {
         downAiPipeline = DownAiPipeline(downAiPool)
 
         authFeedback = DownUiAuthFeedback()
-        DownAuthId.declare(
-            context = this,
-            declaration = DownAuthDeclaration(
-                appName = getString(R.string.app_name),
-                googleServerClientId = getString(R.string.google_web_client_id),
-                enablePasskeys = true,
-                enablePasswordManager = true,
-                enableRestoreCredentials = true,
-                backend = null
-            )
-        )
+        DownAuthId.declare(this) {
+            appName = getString(R.string.app_name)
+            googleServerClientId = getString(R.string.google_web_client_id)
+            enablePasskeys = true
+            enablePasswordManager = true
+            enableRestoreCredentials = true
+            backend = null
+        }
+        runCatching { FirebaseApp.initializeApp(this) }
         firebaseAuthGateway = FirebaseAuthGateway()
         syncManager = HealthSyncManager(
             context = this,

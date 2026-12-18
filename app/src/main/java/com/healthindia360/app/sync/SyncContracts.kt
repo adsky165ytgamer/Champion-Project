@@ -83,10 +83,14 @@ interface SyncTransport {
  * passed by HealthSyncManager to match the currently authenticated Firebase user.
  */
 class FirebaseSyncTransport(
-    private val auth: FirebaseAuth = FirebaseAuth.getInstance(),
-    private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance(),
-    private val storage: FirebaseStorage = FirebaseStorage.getInstance()
+    private val authProvider: () -> FirebaseAuth = { FirebaseAuth.getInstance() },
+    private val firestoreProvider: () -> FirebaseFirestore = { FirebaseFirestore.getInstance() },
+    private val storageProvider: () -> FirebaseStorage = { FirebaseStorage.getInstance() }
 ) : SyncTransport {
+
+    private val auth: FirebaseAuth by lazy(authProvider)
+    private val firestore: FirebaseFirestore by lazy(firestoreProvider)
+    private val storage: FirebaseStorage by lazy(storageProvider)
 
     private fun requireCurrentUser(userId: String) {
         val currentUser = auth.currentUser
