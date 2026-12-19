@@ -2,7 +2,9 @@ package com.healthindia360.app.sync
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
+import android.util.Log
 import com.healthindia360.app.data.ExerciseEntry
 import com.healthindia360.app.data.ExerciseRepository
 import com.healthindia360.app.data.ExerciseType
@@ -21,13 +23,22 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+
+enum class PullSyncMode {
+    /** Cross-device remote pull is parked cleanly behind a local-only no-op until rebuilt. */
+    PARKED_LOCAL_ONLY,
+    ENABLED
+}
 
 /**
  * Coordinates local-first persistence, pre-compiled GZIP snapshots, non-destructive
@@ -35,22 +46,92 @@ import kotlinx.coroutines.withContext
  */
 class HealthSyncManager(
     private val context: Context,
-    val transport: SyncTransport = FirebaseSyncTransport(),
+    val transport: SyncTransport = FirebaseSyncTransport(appContext = context),
     val accountStore: SyncAccountStore = SyncAccountStore(context),
     private val waterRepo: Repository = Repository(context),
     private val stepsRepo: StepsRepository = StepsRepository(context),
     private val exerciseRepo: ExerciseRepository = ExerciseRepository(context),
     private val sleepRepo: SleepRepository = SleepRepository(context),
-    private val medicineRepo: MedicineRepository = MedicineRepository(context)
+    private val medicineRepo: MedicineRepository = MedicineRepository(context),
+    private val pullSyncMode: PullSyncMode = PullSyncMode.PARKED_LOCAL_ONLY,
+    private val onlineCheckOverride: ((Boolean) -> Boolean)? = null
 ) {
+    val isPullSyncParked: Boolean
+        get() = pullSyncMode == PullSyncMode.PARKED_LOCAL_ONLY
 
     private val syncMutex = Mutex()
+    private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _state = MutableStateFlow(buildUiState(SyncStatus.IDLE, null))
     val state: StateFlow<SyncMenuUiState> = _state.asStateFlow()
 
-    fun refreshUiState(statusOverride: SyncStatus? = null, errorMessage: String? = null) {
-        val currentStatus = statusOverride ?: _state.value.status
-        _state.value = buildUiState(currentStatus, errorMessage)
+    @Volatile
+    private var networkCallbackRegistered = false
+
+    init {
+        registerConnectivityObserver()
+    }
+
+    private fun registerConnectivityObserver() {
+        if (onlineCheckOverride != null || networkCallbackRegistered) return
+        runCatching {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return
+            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    backgroundScope.launch {
+                        flushPendingIfOnline(reason = "network_restored")
+                    }
+                }
+            })
+            networkCallbackRegistered = true
+        }
+    }
+
+    suspend fun flushPendingIfOnline(reason: String = "auto_flush"): Result<Unit> {
+        val account = accountStore.getActiveAccount() ?: return Result.success(Unit)
+        val meta = accountStore.getMetadata(account.userId)
+        val needsPush = meta.dirty || meta.pendingChangesCount > 0 || meta.lastSyncedAtEpochMs == 0L
+        if (!needsPush || !meta.autoSyncEnabled) {
+            return Result.success(Unit)
+        }
+        if (!isOnline(meta.wifiOnlyEnabled)) {
+            return Result.success(Unit)
+        }
+        return syncNow(reason = reason)
+    }
+
+    fun refreshUiState(
+        statusOverride: SyncStatus? = null,
+        errorMessage: String? = null,
+        preserveExistingError: Boolean = false
+    ) {
+        val account = accountStore.getActiveAccount()
+        val currentState = _state.value
+        val online = if (account != null) {
+            isOnline(accountStore.getMetadata(account.userId).wifiOnlyEnabled)
+        } else {
+            true
+        }
+        val resolvedStatus = when {
+            statusOverride != null -> statusOverride
+            account == null -> SyncStatus.IDLE
+            !online -> SyncStatus.OFFLINE
+            currentState.status == SyncStatus.OFFLINE -> {
+                val meta = accountStore.getMetadata(account.userId)
+                if (meta.lastSyncedAtEpochMs > 0L && !meta.dirty && meta.pendingChangesCount == 0) {
+                    SyncStatus.SYNCED
+                } else {
+                    SyncStatus.IDLE
+                }
+            }
+            else -> currentState.status
+        }
+        val resolvedError = when {
+            errorMessage != null -> errorMessage
+            preserveExistingError && resolvedStatus == SyncStatus.ERROR -> currentState.errorMessage
+            else -> null
+        }
+        _state.value = buildUiState(resolvedStatus, resolvedError)
     }
 
     fun bindSignedInAccount(
@@ -66,9 +147,10 @@ class HealthSyncManager(
             photoUrl = photoUrl
         )
         accountStore.bindActiveAccount(account)
-        // Immediately pre-compile local snapshot for this account if none exists yet.
+        // Immediately pre-compile local snapshot for this account if none exists yet or never synced.
         val existing = accountStore.loadPrecompiledPayload(userId)
-        if (existing == null) {
+        val meta = accountStore.getMetadata(userId)
+        if (existing == null || (!meta.dirty && meta.lastSyncedAtEpochMs == 0L)) {
             precompileLocalSnapshot(userId, markDirty = true, deltaCount = 0)
         }
         val status = if (isOnline(accountStore.getMetadata(userId).wifiOnlyEnabled)) {
@@ -92,7 +174,7 @@ class HealthSyncManager(
     suspend fun onLocalDataChanged(deltaCount: Int = 1) = withContext(Dispatchers.IO) {
         val account = accountStore.getActiveAccount() ?: return@withContext
         precompileLocalSnapshot(account.userId, markDirty = true, deltaCount = deltaCount)
-        refreshUiState()
+        refreshUiState(preserveExistingError = true)
     }
 
     /**
@@ -101,6 +183,10 @@ class HealthSyncManager(
      * and network preconditions pass.
      */
     suspend fun onRemoteNudgeReceived(): Result<Unit> = withContext(Dispatchers.IO) {
+        if (pullSyncMode == PullSyncMode.PARKED_LOCAL_ONLY) {
+            Log.d(TAG, "Pull sync parked (local-only); ignoring remote nudge.")
+            return@withContext Result.success(Unit)
+        }
         val account = accountStore.getActiveAccount() ?: return@withContext Result.success(Unit)
         val meta = accountStore.getMetadata(account.userId)
         if (!meta.fcmNudgeEnabled || !meta.autoSyncEnabled) {
@@ -124,7 +210,7 @@ class HealthSyncManager(
                 val msg = if (meta.wifiOnlyEnabled && isAnyNetworkAvailable()) {
                     "Waiting for Wi-Fi connection."
                 } else {
-                    "You're offline. Changes are saved locally and will sync later."
+                    "Device offline. Changes saved locally and will sync when network returns."
                 }
                 _state.value = buildUiState(SyncStatus.OFFLINE, msg)
                 return@withContext Result.failure(IllegalStateException(msg))
@@ -132,15 +218,22 @@ class HealthSyncManager(
 
             _state.value = buildUiState(SyncStatus.SYNCING, null)
 
-            // 1) Pull remote delta if newer than cursor and merge non-destructively.
-            val pullResult = transport.pullPayload(account.userId, meta.lastPullCursorEpochMs)
-            val remotePayload = pullResult.getOrElse { err ->
-                _state.value = buildUiState(SyncStatus.ERROR, err.message ?: "Failed to pull cloud copy.")
-                return@withContext Result.failure(err)
+            // 1) Cross-device pull sync is parked behind a local-only no-op until rebuilt.
+            val remotePayload: RemoteSyncPayload? = if (pullSyncMode == PullSyncMode.PARKED_LOCAL_ONLY) {
+                Log.d(TAG, "syncNow($reason): pull sync parked (local-only fallback); proceeding to write-side push.")
+                null
+            } else {
+                val pullResult = transport.pullPayload(account.userId, meta.lastPullCursorEpochMs)
+                pullResult.getOrElse { err ->
+                    val errorText = err.message ?: "Failed to pull cloud copy."
+                    Log.e(TAG, "syncNow($reason) pull failed for uid=${account.userId}: $errorText", err)
+                    _state.value = buildUiState(SyncStatus.ERROR, errorText)
+                    return@withContext Result.failure(err)
+                }
             }
 
             var updatedCursor = meta.lastPullCursorEpochMs
-            var localDirty = meta.dirty
+            var localDirty = meta.dirty || meta.pendingChangesCount > 0
 
             if (remotePayload != null && remotePayload.userId == account.userId) {
                 val remoteEnvelope = SyncCompression.decompress(remotePayload.compressedBytes)
@@ -153,7 +246,7 @@ class HealthSyncManager(
                 updatedCursor = maxOf(updatedCursor, remotePayload.versionTimestamp)
             }
 
-            // 2) Push pre-compiled GZIP bytes immediately when dirty (or never synced).
+            // 2) Push pre-compiled GZIP bytes immediately when dirty, pending > 0, never synced, or manual refresh.
             val bytesToPush = accountStore.loadPrecompiledPayload(account.userId)
                 ?: precompileLocalSnapshot(account.userId, markDirty = localDirty, deltaCount = 0)
             val pushVersion = System.currentTimeMillis()
@@ -161,16 +254,19 @@ class HealthSyncManager(
             if (localDirty || meta.lastSyncedAtEpochMs == 0L || reason == "manual") {
                 val pushResult = transport.pushPayload(account.userId, bytesToPush, pushVersion)
                 pushResult.getOrElse { err ->
-                    _state.value = buildUiState(SyncStatus.ERROR, err.message ?: "Failed to push cloud copy.")
+                    val errorText = err.message ?: "Failed to push cloud copy."
+                    Log.e(TAG, "syncNow($reason) push failed for uid=${account.userId}: $errorText", err)
+                    _state.value = buildUiState(SyncStatus.ERROR, errorText)
                     return@withContext Result.failure(err)
                 }
                 updatedCursor = maxOf(updatedCursor, pushVersion)
                 localDirty = false
             }
 
+            val syncedAt = System.currentTimeMillis()
             accountStore.updateMetadata(account.userId) {
                 it.copy(
-                    lastSyncedAtEpochMs = System.currentTimeMillis(),
+                    lastSyncedAtEpochMs = syncedAt,
                     lastPullCursorEpochMs = updatedCursor,
                     dirty = localDirty,
                     pendingChangesCount = if (localDirty) it.pendingChangesCount else 0,
@@ -183,6 +279,7 @@ class HealthSyncManager(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
+            Log.e(TAG, "syncNow($reason) unexpected error for uid=${account.userId}: ${e.message}", e)
             _state.value = buildUiState(SyncStatus.ERROR, e.message ?: "Sync failed.")
             Result.failure(e)
         } finally {
@@ -225,6 +322,8 @@ class HealthSyncManager(
             }
             _state.value = buildUiState(SyncStatus.IDLE, null)
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } finally {
             syncMutex.unlock()
         }
@@ -233,19 +332,19 @@ class HealthSyncManager(
     fun setAutoSyncEnabled(enabled: Boolean) {
         val account = accountStore.getActiveAccount() ?: return
         accountStore.updateMetadata(account.userId) { it.copy(autoSyncEnabled = enabled) }
-        refreshUiState()
+        refreshUiState(preserveExistingError = true)
     }
 
     fun setWifiOnlyEnabled(enabled: Boolean) {
         val account = accountStore.getActiveAccount() ?: return
         accountStore.updateMetadata(account.userId) { it.copy(wifiOnlyEnabled = enabled) }
-        refreshUiState()
+        refreshUiState(preserveExistingError = true)
     }
 
     fun setFcmNudgeEnabled(enabled: Boolean) {
         val account = accountStore.getActiveAccount() ?: return
         accountStore.updateMetadata(account.userId) { it.copy(fcmNudgeEnabled = enabled) }
-        refreshUiState()
+        refreshUiState(preserveExistingError = true)
     }
 
     private fun precompileLocalSnapshot(
@@ -484,6 +583,7 @@ class HealthSyncManager(
     }
 
     private fun isAnyNetworkAvailable(): Boolean {
+        onlineCheckOverride?.let { return it(false) }
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
         val network = cm.activeNetwork ?: return false
         val caps = cm.getNetworkCapabilities(network) ?: return false
@@ -491,6 +591,7 @@ class HealthSyncManager(
     }
 
     private fun isOnline(wifiOnly: Boolean): Boolean {
+        onlineCheckOverride?.let { return it(wifiOnly) }
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
         val network = cm.activeNetwork ?: return false
         val caps = cm.getNetworkCapabilities(network) ?: return false
@@ -508,5 +609,9 @@ class HealthSyncManager(
             elapsedSec < 86_400L -> "${elapsedSec / 3600L} hr ago"
             else -> SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault()).format(Date(epochMs))
         }
+    }
+
+    private companion object {
+        const val TAG = "HealthSyncManager"
     }
 }

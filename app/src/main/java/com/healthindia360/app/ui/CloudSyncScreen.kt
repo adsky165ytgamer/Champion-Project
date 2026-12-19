@@ -286,7 +286,9 @@ fun CloudSyncScreen(
                     } else {
                         MaterialTheme.colorScheme.errorContainer
                     },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("sync_error_banner")
                 ) {
                     Row(
                         modifier = Modifier.padding(14.dp),
@@ -324,19 +326,25 @@ fun CloudSyncScreen(
             SyncMetricCard(
                 label = "Last synced",
                 value = state.lastSyncedLabel,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("sync_last_synced_card")
             )
             SyncMetricCard(
                 label = "Pending changes",
                 value = state.pendingChangesCount.toString(),
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("sync_pending_changes_card")
             )
         }
 
         SyncMetricCard(
             label = "Compressed cloud copy (GZIP)",
             value = state.cloudCopySizeLabel ?: "Not uploaded yet",
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("sync_cloud_size_card")
         )
 
         // Preferences Card

@@ -51,7 +51,13 @@ class CloudSyncViewModel(application: Application) : AndroidViewModel(applicatio
      * Firestore/Storage operations always use the authenticated Firebase UID.
      */
     private fun restoreFirebaseSession() {
-        val firebaseUser = app.firebaseAuthGateway.currentUser ?: return
+        val firebaseUser = app.firebaseAuthGateway.currentUser
+        if (firebaseUser == null) {
+            if (syncManager.accountStore.getActiveAccount() != null) {
+                syncManager.signOutLocal()
+            }
+            return
+        }
         syncManager.bindSignedInAccount(
             userId = firebaseUser.uid,
             displayName = firebaseUser.displayName,
@@ -64,7 +70,27 @@ class CloudSyncViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun refresh() {
-        syncManager.refreshUiState()
+        val firebaseUser = app.firebaseAuthGateway.currentUser
+        val boundAccount = syncManager.accountStore.getActiveAccount()
+        if (firebaseUser == null) {
+            if (boundAccount != null) {
+                syncManager.signOutLocal()
+            }
+            return
+        }
+        if (boundAccount?.userId != firebaseUser.uid) {
+            syncManager.bindSignedInAccount(
+                userId = firebaseUser.uid,
+                displayName = firebaseUser.displayName,
+                email = firebaseUser.email,
+                photoUrl = firebaseUser.photoUrl?.toString()
+            )
+        } else {
+            syncManager.refreshUiState(preserveExistingError = true)
+        }
+        viewModelScope.launch {
+            syncManager.flushPendingIfOnline(reason = "resume_flush")
+        }
     }
 
     private fun ensureGoogleClientIdConfigured(): Boolean {

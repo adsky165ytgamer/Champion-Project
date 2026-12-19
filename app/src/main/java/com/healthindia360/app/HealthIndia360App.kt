@@ -2,7 +2,7 @@ package com.healthindia360.app
 
 import android.app.Application
 import android.content.ComponentCallbacks2
-import com.google.firebase.FirebaseApp
+import com.healthindia360.app.sdui.SduiRemoteConfigRepository
 import com.healthindia360.app.sync.FirebaseAuthGateway
 import com.healthindia360.app.sync.FirebaseSyncTransport
 import com.healthindia360.app.sync.HealthSyncManager
@@ -42,11 +42,23 @@ class HealthIndia360App : Application() {
     lateinit var authFeedback: DownUiAuthFeedback
         private set
 
-    lateinit var syncManager: HealthSyncManager
-        private set
+    val firebaseAuthGateway: FirebaseAuthGateway by lazy {
+        FirebaseAuthGateway(appContext = this)
+    }
 
-    lateinit var firebaseAuthGateway: FirebaseAuthGateway
-        private set
+    val sduiRepository: SduiRemoteConfigRepository by lazy {
+        SduiRemoteConfigRepository(appContext = this)
+    }
+
+    val syncManager: HealthSyncManager by lazy {
+        HealthSyncManager(
+            context = this,
+            transport = FirebaseSyncTransport(
+                appContext = this,
+                databaseId = getString(R.string.firestore_database_id)
+            )
+        )
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -63,12 +75,6 @@ class HealthIndia360App : Application() {
             enableRestoreCredentials = true
             backend = null
         }
-        runCatching { FirebaseApp.initializeApp(this) }
-        firebaseAuthGateway = FirebaseAuthGateway()
-        syncManager = HealthSyncManager(
-            context = this,
-            transport = FirebaseSyncTransport()
-        )
 
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
             runCatching {

@@ -122,9 +122,8 @@ dependencies {
     implementation(project(":down-adaptive"))
     implementation(project(":down-ai"))
 
-    val composeBom = platform("androidx.compose:compose-bom:2024.09.00")
-    implementation(composeBom)
-    androidTestImplementation(composeBom)
+    implementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(platform(libs.androidx.compose.bom))
 
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.activity:activity-compose:1.9.2")
@@ -132,10 +131,6 @@ dependencies {
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
-    // Only 4 icons are used (Add, Check, DateRange, Delete) — all present in
-    // the core icon set. Using material-icons-core instead of the huge
-    // material-icons-extended AAR keeps both R8 memory pressure and APK size
-    // minimal (extended ships thousands of unused icons).
     implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.4")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.4")
@@ -153,13 +148,14 @@ dependencies {
     // On-device GenAI Prompt API (AICore / Gemini Nano) with safe local fallback.
     implementation("com.google.mlkit:genai-prompt:1.0.0-beta4")
 
-    // Firebase AI Logic (Gemini API) & App Check
+    // Firebase AI Logic (Gemini API), Remote Config (SDUI Spark plan), & App Check
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.ai)
     implementation(libs.firebase.auth)
     implementation(libs.firebase.firestore)
     implementation(libs.firebase.storage)
     implementation(libs.firebase.messaging)
+    implementation(libs.firebase.config)
     implementation(libs.firebase.appcheck.recaptcha)
     implementation(libs.firebase.appcheck.debug)
     implementation(libs.kotlinx.coroutines.play.services)

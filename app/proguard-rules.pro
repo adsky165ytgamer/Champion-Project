@@ -67,3 +67,39 @@
 -keep class com.google.android.recaptcha.** { *; }
 -dontwarn com.google.firebase.ai.**
 -dontwarn com.google.android.recaptcha.**
+
+# ---- Cloud Sync, kotlinx.serialization, Credential Manager, Google ID & Firebase Auth/Sync ----
+-keep class com.healthindia360.app.sync.** { *; }
+-keepclassmembers class com.healthindia360.app.sync.** {
+    *;
+}
+-keepattributes *Annotation*, InnerClasses
+-keepclassmembers class kotlinx.serialization.json.** { *; }
+-if @kotlinx.serialization.Serializable class **
+-keepclassmembers class <1> {
+    static <1>$Companion Companion;
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep,includedescriptorclasses class **$$serializer { *; }
+
+-keep class androidx.credentials.** { *; }
+-keep class com.google.android.libraries.identity.googleid.** { *; }
+-dontwarn androidx.credentials.**
+-dontwarn com.google.android.libraries.identity.googleid.**
+
+-keep class com.google.firebase.auth.** { *; }
+-keep class com.google.firebase.firestore.** { *; }
+-keep class com.google.firebase.storage.** { *; }
+-keep class com.google.firebase.messaging.** { *; }
+-dontwarn com.google.firebase.auth.**
+-dontwarn com.google.firebase.firestore.**
+-dontwarn com.google.firebase.storage.**
+-dontwarn com.google.firebase.messaging.**
+
+# ---- SDUI Schema & Firebase Remote Config (Spark plan fallback-first) --------
+-keep class com.healthindia360.app.sdui.** { *; }
+-keepclassmembers class com.healthindia360.app.sdui.** { *; }
+-keep class com.google.firebase.remoteconfig.** { *; }
+-keep class com.google.firebase.abt.** { *; }
+-dontwarn com.google.firebase.remoteconfig.**
+-dontwarn com.google.firebase.abt.**

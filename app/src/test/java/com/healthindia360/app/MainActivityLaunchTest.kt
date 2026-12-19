@@ -1,12 +1,15 @@
 package com.healthindia360.app
 
 import android.content.Intent
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import com.healthindia360.app.data.DailyWellnessSnapshot
 import com.healthindia360.app.data.MedicineStripParser
 import com.healthindia360.app.python.DeterministicInsightsEngine
@@ -22,14 +25,14 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = HealthIndia360App::class)
+@Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi", application = HealthIndia360App::class)
 class MainActivityLaunchTest {
 
     @get:Rule
     val composeRule = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun bentoGridRendersAllNineTilesAndNavigatesCleanlyAcrossFitnessMedicineAndInsights() {
+    fun commandCenterAndWorkspacesNavigateCleanlyWithDarkSystemSheet() {
         val activity = composeRule.activity
         val pm = activity.packageManager
         val launchIntent = Intent(Intent.ACTION_MAIN).apply {
@@ -42,69 +45,59 @@ class MainActivityLaunchTest {
             resolved.any { it.activityInfo.name == MainActivity::class.java.name }
         )
 
-        // Cold start shows 3x3 Bento Grid Home (scroll lower tiles into viewport on small screens)
-        composeRule.onNodeWithText("HealthIndia360").assertIsDisplayed()
+        // 1. Command Center cold start renders offline defaults, KPI 2x2 grid, 7-Day Report Card & thumb toolbar
         composeRule.onNodeWithTag("dashboard_summary_card").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("bento_tile_water").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("bento_tile_steps").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("bento_tile_exercise").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("bento_tile_sleep").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("bento_tile_insights").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("bento_tile_ocr").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("bento_tile_bills").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("bento_tile_reminders").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("bento_tile_pharmacies").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("kpi_tile_doses").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("kpi_tile_activity").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("kpi_tile_hydration").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("kpi_tile_bills").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("seven_day_report_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("command_thumb_toolbar").performScrollTo().assertIsDisplayed()
 
-        // 1. Water via Bento tile + quick increment
-        composeRule.onNodeWithTag("bento_tile_water").performScrollTo().performClick()
-        composeRule.onNodeWithText("Fitness · Water").assertIsDisplayed()
-        composeRule.onNodeWithTag("water_quick_250").performScrollTo().performClick()
-        composeRule.onNodeWithTag("top_back_to_bento").performClick()
+        // Restored 7-Day Report Card opens dark breakdown sheet
+        composeRule.onNodeWithTag("seven_day_report_card").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("seven_day_breakdown_sheet").assertIsDisplayed()
+        composeRule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        composeRule.waitForIdle()
 
-        // 2. Steps, Exercise, Sleep via Fitness subtabs
-        composeRule.onNodeWithTag("bento_tile_steps").performScrollTo().performClick()
-        composeRule.onNodeWithText("Fitness · Steps").assertIsDisplayed()
-        composeRule.onNodeWithTag("fitness_subtab_exercise").performClick()
-        composeRule.onNodeWithText("Fitness · Exercise").assertIsDisplayed()
-        composeRule.onNodeWithTag("fitness_subtab_sleep").performClick()
-        composeRule.onNodeWithText("Fitness · Sleep").assertIsDisplayed()
-        composeRule.onNodeWithTag("top_back_to_bento").performClick()
+        // Quick +250ml hydration action from thumb zone works offline
+        composeRule.onNodeWithTag("quick_add_water_chip").performScrollTo().performClick()
 
-        // 3. Insights (Gemini AI Insights + Interactive Gemini Health Coach)
-        composeRule.onNodeWithTag("bento_tile_insights").performScrollTo().performClick()
-        composeRule.onNodeWithText("HealthIndia360 · Insights").assertIsDisplayed()
+        // 2. Navigate to Medications via KPI tile
+        composeRule.onNodeWithTag("kpi_tile_doses").performScrollTo().performClick()
+        composeRule.onNodeWithText("Medications").assertIsDisplayed()
+        composeRule.onNodeWithTag("meds_ocr_camera_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("top_back_to_command").performClick()
+
+        // 3. Navigate to Bills via KPI tile
+        composeRule.onNodeWithTag("kpi_tile_bills").performScrollTo().performClick()
+        composeRule.onNodeWithTag("records_total_inr").assertIsDisplayed()
+        composeRule.onNodeWithTag("top_back_to_command").performClick()
+
+        // 4. Navigate to AI Insights via thumb toolbar
+        composeRule.onNodeWithTag("thumb_action_ai").performScrollTo().performClick()
         composeRule.onNodeWithTag("insights_hero_card").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("insights_refresh_button").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("gemini_coach_card").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("gemini_coach_input").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("gemini_coach_send_button").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("top_back_to_bento").performClick()
+        composeRule.onNodeWithTag("gemini_coach_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("gemini_coach_send_button").assertIsDisplayed()
 
-        // 4. Medicine OCR Scan -> sample strip -> Bills -> Reminders -> Pharmacies
-        composeRule.onNodeWithTag("bento_tile_ocr").performScrollTo().performClick()
-        composeRule.onNodeWithText("Medicine · OCR Scan").assertIsDisplayed()
-        composeRule.onNodeWithTag("ocr_result_card").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("ocr_add_bill_button").performScrollTo().performClick()
-
-        composeRule.onNodeWithTag("medicine_subtab_bills").performClick()
-        composeRule.onNodeWithText("Medicine · Bill Tracker").assertIsDisplayed()
-        composeRule.onNodeWithTag("bills_total_card").performScrollTo().assertIsDisplayed()
-
-        composeRule.onNodeWithTag("medicine_subtab_alerts").performClick()
-        composeRule.onNodeWithText("Medicine · Reminders").assertIsDisplayed()
-        composeRule.onNodeWithTag("reminders_hero_card").performScrollTo().assertIsDisplayed()
-
-        composeRule.onNodeWithTag("medicine_subtab_map").performClick()
-        composeRule.onNodeWithText("Medicine · Pharmacies").assertIsDisplayed()
-        composeRule.onNodeWithText("Apollo Pharmacy 24x7").performScrollTo().assertIsDisplayed()
-
-        // 5. Cloud & Account Sync screen opens cleanly from TopAppBar and backs out cleanly
+        // 5. Open Account & System ModalBottomSheet and verify SDUI malformed fallback button
         composeRule.onNodeWithTag("top_open_cloud_sync").performClick()
-        composeRule.onNodeWithTag("google_signin_button").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("top_back_to_bento").performClick()
-        composeRule.onNodeWithText("Medicine · Pharmacies").assertIsDisplayed()
-        composeRule.onNodeWithTag("top_back_to_bento").performClick()
-        composeRule.onNodeWithText("HealthIndia360").assertIsDisplayed()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("account_sdui_test_fallback_button")
+            .performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            composeRule.activity.let { act ->
+                (act.application as HealthIndia360App).sduiRepository.state.value.diagnostics.source ==
+                    com.healthindia360.app.sdui.SduiSource.FALLBACK_AFTER_INVALID
+            }
+        }
+        composeRule.onNodeWithTag("account_sdui_source_badge", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextEquals("Fallback (Invalid RC)")
     }
 
     @Test

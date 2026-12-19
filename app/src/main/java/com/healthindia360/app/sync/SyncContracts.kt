@@ -1,16 +1,29 @@
 package com.healthindia360.app.sync
 
+import android.content.Context
+import android.util.Base64
+import android.util.Log
+import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
+import com.google.firebase.storage.FirebaseStorage
+import com.google.firebase.storage.StorageException
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.storage.FirebaseStorage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.tasks.await
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import org.json.JSONArray
+import org.json.JSONObject
 
 enum class SyncStatus {
     IDLE,
@@ -19,6 +32,21 @@ enum class SyncStatus {
     OFFLINE,
     ERROR
 }
+
+enum class SyncOperationType(val value: String) {
+    CREATE("create"),
+    UPDATE("update"),
+    DELETE("delete"),
+    LIST("list"),
+    GET("get"),
+    WRITE("write")
+}
+
+class SyncTransportException(
+    val code: String?,
+    message: String,
+    cause: Throwable? = null
+) : Exception(message, cause)
 
 data class SyncMenuUiState(
     val isSignedIn: Boolean = false,
@@ -78,27 +106,72 @@ interface SyncTransport {
 /**
  * Firebase client transport for the per-account compressed snapshot.
  *
- * Firestore stores the small version/size metadata document while Cloud Storage
- * stores the compressed payload. Every operation requires the Firebase Auth UID
- * passed by HealthSyncManager to match the currently authenticated Firebase user.
+ * Targets the verified named Firestore database (`ai-studio-android-bada-efcb34fb-2a49-428a-9c59-9da901a264a3`)
+ * rather than `(default)`. Ensures lazy initialization of FirebaseApp, Auth ID token readiness,
+ * cold-start `get()` retry/backoff, and structured Firestore error logging.
  */
 class FirebaseSyncTransport(
-    private val authProvider: () -> FirebaseAuth = { FirebaseAuth.getInstance() },
-    private val firestoreProvider: () -> FirebaseFirestore = { FirebaseFirestore.getInstance() },
-    private val storageProvider: () -> FirebaseStorage = { FirebaseStorage.getInstance() }
+    private val appContext: Context? = null,
+    private val databaseId: String = resolveDatabaseId(appContext),
+    private val authProvider: () -> FirebaseAuth = {
+        FirebaseAuth.getInstance(ensureFirebaseApp(appContext))
+    },
+    private val firestoreProvider: () -> FirebaseFirestore = {
+        val app = ensureFirebaseApp(appContext)
+        val targetDb = databaseId.takeIf { it.isNotBlank() && it != "(default)" }
+            ?: error("Named Firestore database ID is missing or invalid: '$databaseId'")
+        FirebaseFirestore.getInstance(app, targetDb)
+    },
+    private val storageProvider: () -> FirebaseStorage = {
+        FirebaseStorage.getInstance(ensureFirebaseApp(appContext))
+    }
 ) : SyncTransport {
 
     private val auth: FirebaseAuth by lazy(authProvider)
     private val firestore: FirebaseFirestore by lazy(firestoreProvider)
     private val storage: FirebaseStorage by lazy(storageProvider)
 
-    private fun requireCurrentUser(userId: String) {
-        val currentUser = auth.currentUser
-            ?: error("Firebase authentication is required before cloud sync.")
-        check(currentUser.uid == userId) {
-            "The signed-in Firebase account does not match the sync account."
+    @Volatile
+    private var networkEnsured = false
+
+    val targetDatabaseId: String
+        get() = databaseId
+
+    private suspend fun ensureReady(userId: String) {
+        val firebaseAuth = auth
+        val currentUser = firebaseAuth.currentUser
+            ?: throw SyncTransportException(
+                code = "UNAUTHENTICATED",
+                message = "Firebase authentication is required before cloud sync."
+            )
+        if (currentUser.uid != userId) {
+            throw SyncTransportException(
+                code = "UID_MISMATCH",
+                message = "Signed-in Firebase UID (${currentUser.uid}) does not match sync account ($userId)."
+            )
+        }
+        try {
+            currentUser.getIdToken(false).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Log.w(TAG, "Auth token preflight failed for uid=${currentUser.uid}: ${e.message}")
+        }
+        // Touch firestore lazy handle after auth token is ready and ensure network is enabled.
+        val db = firestore
+        if (!networkEnsured) {
+            try {
+                db.enableNetwork().await()
+                networkEnsured = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Log.w(TAG, "Firestore enableNetwork preflight warning (db=$databaseId): ${e.message}")
+            }
         }
     }
+
+    private fun metadataPath(userId: String): String = "users/$userId/sync/meta"
 
     private fun metadataDocument(userId: String) = firestore
         .collection("users")
@@ -112,25 +185,160 @@ class FirebaseSyncTransport(
         .child("sync")
         .child("payload.gz")
 
+    private suspend fun getMetadataWithRetry(userId: String): DocumentSnapshot {
+        val docRef = metadataDocument(userId)
+        val path = metadataPath(userId)
+        var lastError: Throwable? = null
+        val backoffsMs = longArrayOf(0L, 400L, 1000L)
+
+        for ((attempt, waitMs) in backoffsMs.withIndex()) {
+            if (waitMs > 0L) {
+                delay(waitMs)
+                try {
+                    auth.currentUser?.getIdToken(false)?.await()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                }
+                try {
+                    firestore.enableNetwork().await()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                }
+            }
+            val source = if (attempt == 0) Source.DEFAULT else Source.SERVER
+            try {
+                return docRef.get(source).await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                lastError = e
+                val fsCode = findFirestoreException(e)?.code
+                if (fsCode == FirebaseFirestoreException.Code.UNAVAILABLE && attempt < backoffsMs.lastIndex) {
+                    Log.w(
+                        TAG,
+                        "Transient UNAVAILABLE on $path (db=$databaseId, attempt=${attempt + 1}/${backoffsMs.size}); retrying..."
+                    )
+                    continue
+                }
+                throw toTransportException(e, SyncOperationType.GET, path)
+            }
+        }
+        throw toTransportException(
+            lastError ?: IllegalStateException("Failed to fetch $path"),
+            SyncOperationType.GET,
+            path
+        )
+    }
+
+    private suspend fun writeMetadataWithRetry(userId: String, data: Map<String, Any>) {
+        val docRef = metadataDocument(userId)
+        val path = metadataPath(userId)
+        val backoffsMs = longArrayOf(0L, 400L, 1000L)
+        var lastError: Throwable? = null
+
+        for ((attempt, waitMs) in backoffsMs.withIndex()) {
+            if (waitMs > 0L) {
+                delay(waitMs)
+                try {
+                    firestore.enableNetwork().await()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                }
+            }
+            try {
+                docRef.set(data).await()
+                return
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                lastError = e
+                val fsCode = findFirestoreException(e)?.code
+                if (fsCode == FirebaseFirestoreException.Code.UNAVAILABLE && attempt < backoffsMs.lastIndex) {
+                    Log.w(
+                        TAG,
+                        "Transient UNAVAILABLE writing $path (db=$databaseId, attempt=${attempt + 1}/${backoffsMs.size}); retrying..."
+                    )
+                    continue
+                }
+                throw toTransportException(e, SyncOperationType.WRITE, path)
+            }
+        }
+        throw toTransportException(
+            lastError ?: IllegalStateException("Failed to write $path"),
+            SyncOperationType.WRITE,
+            path
+        )
+    }
+
+    private fun isStorageBucketUnprovisioned(error: Throwable): Boolean {
+        val storageEx = generateSequence(error) { it.cause }
+            .filterIsInstance<StorageException>()
+            .firstOrNull() ?: return false
+        return storageEx.errorCode == StorageException.ERROR_BUCKET_NOT_FOUND ||
+            storageEx.errorCode == StorageException.ERROR_PROJECT_NOT_FOUND ||
+            storageEx.httpResultCode == 404 ||
+            storageEx.httpResultCode == 412
+    }
+
     override suspend fun pushPayload(
         userId: String,
         compressedBytes: ByteArray,
         versionTimestamp: Long
     ): Result<Unit> {
         return try {
-            requireCurrentUser(userId)
+            ensureReady(userId)
             require(compressedBytes.isNotEmpty()) { "Cannot upload an empty sync payload." }
-            payloadReference(userId).putBytes(compressedBytes).await()
-            metadataDocument(userId).set(
-                mapOf(
-                    "versionTimestamp" to versionTimestamp,
-                    "sizeBytes" to compressedBytes.size.toLong(),
-                    "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
-                )
-            ).await()
+
+            var storageMode = "cloud_storage"
+            var inlineBase64: String? = null
+
+            try {
+                payloadReference(userId).putBytes(compressedBytes).await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (storageErr: Throwable) {
+                if (isStorageBucketUnprovisioned(storageErr) && compressedBytes.size <= MAX_INLINE_GZIP_BYTES) {
+                    Log.w(
+                        TAG,
+                        "Cloud Storage bucket unavailable (${storageErr.message}); storing inline GZIP snapshot in Firestore $databaseId/${metadataPath(userId)}."
+                    )
+                    storageMode = "firestore_inline"
+                    inlineBase64 = Base64.encodeToString(compressedBytes, Base64.NO_WRAP)
+                } else {
+                    throw storageErr
+                }
+            }
+
+            val metaPayload = linkedMapOf<String, Any>(
+                "versionTimestamp" to versionTimestamp,
+                "sizeBytes" to compressedBytes.size.toLong(),
+                "storageMode" to storageMode,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (inlineBase64 != null) {
+                metaPayload["payloadGzipBase64"] = inlineBase64
+            } else {
+                metaPayload["payloadGzipBase64"] = FieldValue.delete()
+            }
+
+            writeMetadataWithRetry(userId, metaPayload)
+            Log.d(
+                TAG,
+                "Synced ${compressedBytes.size} bytes to db=$databaseId path=${metadataPath(userId)} mode=$storageMode"
+            )
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (error: Throwable) {
-            Result.failure(error)
+            val wrapped = if (error is SyncTransportException) {
+                error
+            } else {
+                toTransportException(error, SyncOperationType.WRITE, metadataPath(userId))
+            }
+            Result.failure(wrapped)
         }
     }
 
@@ -139,8 +347,8 @@ class FirebaseSyncTransport(
         sinceTimestamp: Long
     ): Result<RemoteSyncPayload?> {
         return try {
-            requireCurrentUser(userId)
-            val metadata = metadataDocument(userId).get().await()
+            ensureReady(userId)
+            val metadata = getMetadataWithRetry(userId)
             val payload = if (!metadata.exists()) {
                 null
             } else {
@@ -148,36 +356,181 @@ class FirebaseSyncTransport(
                 if (versionTimestamp == null || versionTimestamp <= sinceTimestamp) {
                     null
                 } else {
-                    val sizeBytes = (metadata.getLong("sizeBytes") ?: 0L).coerceAtLeast(1L)
-                    val compressedBytes = payloadReference(userId)
-                        .getBytes(maxOf(sizeBytes + 1024L, MAX_DOWNLOAD_BYTES))
-                        .await()
-                    RemoteSyncPayload(userId, compressedBytes, versionTimestamp)
+                    val inlineBase64 = metadata.getString("payloadGzipBase64")
+                    if (!inlineBase64.isNullOrBlank()) {
+                        val compressedBytes = Base64.decode(inlineBase64, Base64.DEFAULT)
+                        RemoteSyncPayload(userId, compressedBytes, versionTimestamp)
+                    } else {
+                        val sizeBytes = (metadata.getLong("sizeBytes") ?: 0L).coerceAtLeast(1L)
+                        try {
+                            val compressedBytes = payloadReference(userId)
+                                .getBytes(maxOf(sizeBytes + 1024L, MAX_DOWNLOAD_BYTES))
+                                .await()
+                            RemoteSyncPayload(userId, compressedBytes, versionTimestamp)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (storageErr: Throwable) {
+                            val storageEx = generateSequence(storageErr) { it.cause }
+                                .filterIsInstance<StorageException>()
+                                .firstOrNull()
+                            if (storageEx?.errorCode == StorageException.ERROR_OBJECT_NOT_FOUND) {
+                                Log.w(
+                                    TAG,
+                                    "Metadata exists at ${metadataPath(userId)} without Storage blob; skipping remote pull so local push can heal."
+                                )
+                                null
+                            } else {
+                                throw storageErr
+                            }
+                        }
+                    }
                 }
             }
             Result.success(payload)
+        } catch (e: CancellationException) {
+            throw e
         } catch (error: Throwable) {
-            Result.failure(error)
+            val wrapped = if (error is SyncTransportException) {
+                error
+            } else {
+                toTransportException(error, SyncOperationType.GET, metadataPath(userId))
+            }
+            Result.failure(wrapped)
         }
     }
 
     override suspend fun clearCloudCopy(userId: String): Result<Unit> {
         return try {
-            requireCurrentUser(userId)
+            ensureReady(userId)
             try {
                 payloadReference(userId).delete().await()
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Throwable) {
                 // Deleting a missing payload is equivalent to an empty cloud copy.
             }
             metadataDocument(userId).delete().await()
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (error: Throwable) {
-            Result.failure(error)
+            Result.failure(toTransportException(error, SyncOperationType.DELETE, metadataPath(userId)))
         }
     }
 
-    private companion object {
-        const val MAX_DOWNLOAD_BYTES = 50L * 1024L * 1024L
+    private fun findFirestoreException(error: Throwable): FirebaseFirestoreException? {
+        return generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+    }
+
+    private fun toTransportException(
+        error: Throwable,
+        operationType: SyncOperationType,
+        path: String
+    ): SyncTransportException {
+        if (error is SyncTransportException) return error
+        handleFirestoreError(error, operationType, path)
+        val fsEx = findFirestoreException(error)
+        val currentUid = runCatching { auth.currentUser?.uid }.getOrNull() ?: "none"
+        if (fsEx != null) {
+            val msg = when (fsEx.code) {
+                FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+                    "Firestore permission denied (${fsEx.code.name}) for $path in database $databaseId (uid=$currentUid)."
+                FirebaseFirestoreException.Code.UNAVAILABLE ->
+                    "Firestore unavailable (${fsEx.code.name}) for database $databaseId at $path: ${fsEx.localizedMessage ?: "network unreachable"}"
+                FirebaseFirestoreException.Code.NOT_FOUND ->
+                    "Firestore target not found (${fsEx.code.name}) at $path in database $databaseId."
+                FirebaseFirestoreException.Code.UNAUTHENTICATED ->
+                    "Firebase session is unauthenticated (${fsEx.code.name}). Please sign in again."
+                else ->
+                    "Firestore error (${fsEx.code.name}) at $path in database $databaseId: ${fsEx.localizedMessage ?: fsEx.message}"
+            }
+            return SyncTransportException(code = fsEx.code.name, message = msg, cause = error)
+        }
+        return SyncTransportException(
+            code = null,
+            message = error.localizedMessage ?: error.message ?: "Cloud sync operation failed at $path.",
+            cause = error
+        )
+    }
+
+    fun handleFirestoreError(
+        exception: Throwable,
+        operationType: SyncOperationType,
+        path: String?
+    ): String {
+        val causes = generateSequence(exception) { it.cause }
+        val firestoreError = causes.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+        val rootError = firestoreError
+            ?: causes.firstOrNull { it !is CancellationException }
+            ?: exception
+
+        val currentUser = runCatching { auth.currentUser }.getOrNull()
+        val providerInfoList = currentUser?.providerData?.map { provider ->
+            JSONObject().apply {
+                put("providerId", provider.providerId)
+                put("email", provider.email)
+            }
+        } ?: emptyList()
+
+        val authInfoJson = JSONObject().apply {
+            put("userId", currentUser?.uid)
+            put("email", currentUser?.email)
+            put("emailVerified", currentUser?.isEmailVerified)
+            put("tenantId", currentUser?.tenantId)
+            put("providerInfo", JSONArray(providerInfoList))
+        }
+
+        val errorInfoJson = JSONObject().apply {
+            put("error", rootError.message ?: rootError.toString())
+            put("errorCode", firestoreError?.code?.name)
+            put("databaseId", databaseId)
+            put("operationType", operationType.value)
+            put("path", path)
+            put("authInfo", authInfoJson)
+        }
+
+        val jsonString = errorInfoJson.toString()
+        runCatching {
+            Log.e(FIRESTORE_ERROR_TAG, "Firestore Error: $jsonString")
+            Log.e(
+                TAG,
+                "Sync failed op=${operationType.value} db=$databaseId path=$path uid=${currentUser?.uid} code=${firestoreError?.code?.name}: ${rootError.message}",
+                rootError
+            )
+        }
+        return jsonString
+    }
+
+    companion object {
+        private const val TAG = "SyncTransport"
+        private const val FIRESTORE_ERROR_TAG = "FirestoreError"
+        private const val MAX_DOWNLOAD_BYTES = 50L * 1024L * 1024L
+        private const val MAX_INLINE_GZIP_BYTES = 700 * 1024
+        const val VERIFIED_DATABASE_ID = "ai-studio-android-bada-efcb34fb-2a49-428a-9c59-9da901a264a3"
+
+        fun resolveDatabaseId(context: Context?): String {
+            val ctx = context?.applicationContext ?: return VERIFIED_DATABASE_ID
+            val resId = ctx.resources.getIdentifier("firestore_database_id", "string", ctx.packageName)
+            if (resId != 0) {
+                val configured = ctx.getString(resId).trim()
+                if (configured.isNotEmpty() && configured != "(default)") {
+                    return configured
+                }
+            }
+            return VERIFIED_DATABASE_ID
+        }
+
+        fun ensureFirebaseApp(context: Context?): FirebaseApp {
+            val ctx = context?.applicationContext
+            if (ctx != null) {
+                return FirebaseApp.getApps(ctx).firstOrNull()
+                    ?: FirebaseApp.initializeApp(ctx)
+                    ?: error("FirebaseApp could not be initialized. Check google-services.json.")
+            }
+            return FirebaseApp.getInstance()
+        }
     }
 }
 
