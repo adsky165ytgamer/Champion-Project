@@ -1,11 +1,7 @@
 package com.healthindia360.app.sdui
 
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,29 +21,25 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.healthindia360.app.R
-import com.healthindia360.app.ui.theme.HealthColors
 import com.healthindia360.app.ui.theme.HealthSpacing
 import com.healthindia360.app.ui.theme.TabularMonoStyle
-import com.healthindia360.app.ui.theme.expressivePressScale
-import com.healthindia360.app.ui.theme.passiveGeminiGlow
+import com.healthindia360.app.ui.theme.expressivePress
+import com.healthindia360.app.ui.theme.semanticColors
 import com.projectdown.stack.optimizer.AnimationBudget
 
 /**
- * Pure Jetpack Compose SDUI registry renderer.
+ * Pure Jetpack Compose SDUI registry renderer themed via Material 3 dynamic color.
  * Only renders allowlisted component types and routes allowlisted [SduiActionId]s.
  */
 @Composable
@@ -68,7 +60,6 @@ fun SduiSlotRenderer(
                 SduiComponentType.BANNER_GLOW,
                 SduiComponentType.INSIGHT_CALLOUT -> SduiInsightBanner(
                     component = component,
-                    glowing = type == SduiComponentType.BANNER_GLOW,
                     animationBudget = animationBudget,
                     onClick = action?.let { act -> { onAction(act) } }
                 )
@@ -83,35 +74,22 @@ fun SduiSlotRenderer(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SduiInsightBanner(
     component: SduiComponent,
-    glowing: Boolean,
     animationBudget: AnimationBudget,
     onClick: (() -> Unit)?
 ) {
-    val haptic = LocalHapticFeedback.current
+    val colors = MaterialTheme.colorScheme
     val (accent, container) = toneColors(SduiTone.fromKey(component.props.tone))
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(16.dp)
 
     val clickModifier = if (onClick != null) {
-        Modifier
-            .expressivePressScale(pressed, animationBudget)
-            .combinedClickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onClick()
-                },
-                onLongClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onClick()
-                }
-            )
+        Modifier.expressivePress(
+            animationBudget = animationBudget,
+            role = Role.Button,
+            onClick = onClick
+        )
     } else {
         Modifier
     }
@@ -119,17 +97,10 @@ private fun SduiInsightBanner(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .then(clickModifier)
             .clip(shape)
-            .background(HealthColors.SurfaceLow)
-            .passiveGeminiGlow(
-                isPulsing = glowing,
-                intensity = if (glowing) 0.14f else 0.09f,
-                animationBudget = animationBudget,
-                accentA = accent,
-                accentB = HealthColors.GlowIndigo
-            )
-            .border(1.dp, HealthColors.OutlineVariant, shape)
+            .background(colors.surfaceContainer)
+            .border(1.dp, colors.outlineVariant, shape)
+            .then(clickModifier)
             .padding(horizontal = HealthSpacing.Lg, vertical = HealthSpacing.Md)
             .testTag("sdui_${component.id}"),
         verticalAlignment = Alignment.CenterVertically,
@@ -156,7 +127,7 @@ private fun SduiInsightBanner(
                 Text(
                     text = component.props.title,
                     style = MaterialTheme.typography.titleSmall,
-                    color = HealthColors.OnSurface,
+                    color = colors.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
@@ -180,7 +151,7 @@ private fun SduiInsightBanner(
                 Text(
                     text = component.props.subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = HealthColors.OnSurfaceVariant,
+                    color = colors.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -210,41 +181,34 @@ private fun SduiInsightBanner(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SduiStatusStrip(
     component: SduiComponent,
     animationBudget: AnimationBudget,
     onClick: (() -> Unit)?
 ) {
-    val haptic = LocalHapticFeedback.current
+    val colors = MaterialTheme.colorScheme
     val (accent, container) = toneColors(SduiTone.fromKey(component.props.tone))
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
     val shape = CircleShape
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = HealthSpacing.TouchTarget)
+            .clip(shape)
+            .background(container.copy(alpha = 0.75f))
+            .border(1.dp, colors.outlineVariant, shape)
             .then(
                 if (onClick != null) {
-                    Modifier
-                        .expressivePressScale(pressed, animationBudget)
-                        .combinedClickable(
-                            interactionSource = interactionSource,
-                            indication = null,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onClick()
-                            }
-                        )
+                    Modifier.expressivePress(
+                        animationBudget = animationBudget,
+                        role = Role.Button,
+                        onClick = onClick
+                    )
                 } else {
                     Modifier
                 }
             )
-            .clip(shape)
-            .background(container.copy(alpha = 0.72f))
-            .border(1.dp, HealthColors.OutlineVariant, shape)
             .padding(horizontal = HealthSpacing.Lg, vertical = 10.dp)
             .testTag("sdui_${component.id}"),
         verticalAlignment = Alignment.CenterVertically,
@@ -254,7 +218,7 @@ private fun SduiStatusStrip(
         Text(
             text = component.props.title,
             style = MaterialTheme.typography.labelLarge,
-            color = HealthColors.OnSurface,
+            color = colors.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
@@ -312,11 +276,16 @@ private fun SduiIcon(iconKey: String, tint: Color) {
     }
 }
 
-private fun toneColors(tone: SduiTone): Pair<Color, Color> = when (tone) {
-    SduiTone.ICE_BLUE -> HealthColors.Primary to HealthColors.PrimaryContainer
-    SduiTone.INDIGO -> HealthColors.Secondary to HealthColors.SecondaryContainer
-    SduiTone.VIOLET -> HealthColors.Tertiary to HealthColors.TertiaryContainer
-    SduiTone.CYAN -> HealthColors.CyanAccent to HealthColors.CyanContainer
-    SduiTone.MINT -> HealthColors.MintAccent to HealthColors.MintContainer
-    SduiTone.AMBER -> HealthColors.AmberAccent to HealthColors.AmberContainer
+@Composable
+private fun toneColors(tone: SduiTone): Pair<Color, Color> {
+    val colors = MaterialTheme.colorScheme
+    val semantics = MaterialTheme.semanticColors
+    return when (tone) {
+        SduiTone.ICE_BLUE -> colors.primary to colors.primaryContainer
+        SduiTone.INDIGO -> colors.secondary to colors.secondaryContainer
+        SduiTone.VIOLET -> colors.tertiary to colors.tertiaryContainer
+        SduiTone.CYAN -> semantics.info to semantics.infoContainer
+        SduiTone.MINT -> semantics.positive to semantics.positiveContainer
+        SduiTone.AMBER -> semantics.caution to semantics.cautionContainer
+    }
 }

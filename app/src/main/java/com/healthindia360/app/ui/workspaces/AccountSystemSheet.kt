@@ -1,10 +1,9 @@
 package com.healthindia360.app.ui.workspaces
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,49 +14,51 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ExitToApp
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -65,55 +66,90 @@ import com.healthindia360.app.sdui.SduiSource
 import com.healthindia360.app.sdui.SduiState
 import com.healthindia360.app.sync.SyncMenuUiState
 import com.healthindia360.app.sync.SyncStatus
-import com.healthindia360.app.ui.theme.HealthColors
 import com.healthindia360.app.ui.theme.HealthSpacing
 import com.healthindia360.app.ui.theme.TabularMonoStyle
-import com.healthindia360.app.ui.theme.expressivePressScale
-import com.healthindia360.app.ui.theme.passiveGeminiGlow
+import com.healthindia360.app.ui.theme.expressivePress
+import com.healthindia360.app.ui.theme.semanticColors
 import com.projectdown.stack.adaptive.DownAuthFeedbackEvent
 import com.projectdown.stack.optimizer.AnimationBudget
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
- * Zero-white dark Account & System Bottom Sheet.
- * Replaces light account dialogs with a tactile tonal sheet displaying:
- * - Avatar ring & account status pill
- * - 3-tile quick row (Sync / Backup / Diagnostics)
- * - Grouped hairline settings toggles
- * - Explicit Parked Pull Sync (Local-Only) isolation status
- * - Remote Config / SDUI diagnostics + Refresh + Invalid-Payload Fallback verifier
- * - Haptic Google Sign-In / Switch / Clear Cloud / Sign Out actions
+ * Authoritative clinical Account & System ModalBottomSheet with full parity:
+ * - Real local JSON backup export (`CreateDocument("application/json")`, zero storage permission!)
+ *   completely separated from `Refresh Config` (`onRefreshSdui()`)
+ * - Displays `cloudCopySizeLabel` (GZIP snapshot size)
+ * - Default-on `Haptics` preference toggle wired to `LocalHapticsEnabled`
+ * - Confirmed `Reset Medicine Data`, `Clear Cloud Copy`, and `Sign Out` dialogs
+ * - Isolated SDUI / Remote Config diagnostics & malformed fallback verifier
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun AccountSystemSheet(
     syncState: SyncMenuUiState,
     sduiState: SduiState,
     authFeedback: DownAuthFeedbackEvent?,
     isPullSyncParked: Boolean,
-    animationBudget: AnimationBudget,
+    hapticsEnabled: Boolean,
+    @Suppress("UNUSED_PARAMETER") animationBudget: AnimationBudget,
     onDismiss: () -> Unit,
     onSignInClick: () -> Unit,
     onSwitchAccountClick: () -> Unit,
     onSyncNowClick: () -> Unit,
     onClearCloudCopyClick: () -> Unit,
     onSignOutClick: () -> Unit,
+    onResetMedicineDataClick: () -> Unit,
+    onExportBackupJson: () -> String,
     onAutoSyncToggle: (Boolean) -> Unit,
     onWifiOnlyToggle: (Boolean) -> Unit,
     onFcmNudgeToggle: (Boolean) -> Unit,
+    onHapticsToggle: (Boolean) -> Unit,
     onDismissAuthFeedback: () -> Unit,
     onRefreshSdui: () -> Unit,
-    onTestMalformedSdui: () -> Unit
+    onTestMalformedSdui: () -> Unit,
+    onOpenHealthHub: () -> Unit
 ) {
-    val haptic = LocalHapticFeedback.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var showDiagnostics by rememberSaveable { mutableStateOf(true) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val colors = MaterialTheme.colorScheme
+    val semantics = MaterialTheme.semanticColors
+
+    var backupStatus by rememberSaveable { mutableStateOf<String?>(null) }
+    var confirmClearCloud by rememberSaveable { mutableStateOf(false) }
+    var confirmSignOut by rememberSaveable { mutableStateOf(false) }
+    var confirmResetLocal by rememberSaveable { mutableStateOf(false) }
+
+    val backupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) {
+            backupStatus = "Backup canceled."
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val json = onExportBackupJson()
+                    context.contentResolver.openOutputStream(uri)?.use { stream ->
+                        stream.write(json.toByteArray(Charsets.UTF_8))
+                    } ?: error("Unable to open destination file.")
+                }
+            }
+            backupStatus = if (result.isSuccess) {
+                "Local JSON backup saved."
+            } else {
+                "Backup failed: ${result.exceptionOrNull()?.localizedMessage ?: "error"}"
+            }
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = HealthColors.SurfaceLow,
-        contentColor = HealthColors.OnSurface,
-        scrimColor = HealthColors.SurfaceLowest.copy(alpha = 0.78f),
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = colors.surfaceContainerLow,
+        contentColor = colors.onSurface,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
         Column(
@@ -124,555 +160,494 @@ fun AccountSystemSheet(
                 .padding(bottom = HealthSpacing.Xxl),
             verticalArrangement = Arrangement.spacedBy(HealthSpacing.Md)
         ) {
-            // 1. Account Hero with Avatar Ring & Status Pill
+            // Identity header
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(HealthColors.SurfaceContainer)
-                    .passiveGeminiGlow(
-                        isPulsing = syncState.status == SyncStatus.SYNCING,
-                        intensity = 0.14f,
-                        animationBudget = animationBudget
-                    )
-                    .border(1.dp, HealthColors.OutlineVariant, RoundedCornerShape(20.dp))
-                    .padding(HealthSpacing.Lg),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Md)
             ) {
                 Box(
                     modifier = Modifier
                         .size(52.dp)
-                        .clip(CircleShape)
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(HealthColors.GlowIceBlue, HealthColors.GlowViolet)
-                            )
-                        )
-                        .padding(2.dp),
+                        .clip(MaterialShapes.Cookie9Sided.toShape())
+                        .background(colors.primaryContainer),
                     contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(HealthColors.SurfaceLowest),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = (syncState.accountName?.takeIf { it.isNotBlank() } ?: "H").take(1).uppercase(),
-                            style = MaterialTheme.typography.titleLarge,
-                            color = HealthColors.Primary
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Outlined.AccountCircle,
+                        contentDescription = "Account",
+                        tint = colors.onPrimaryContainer,
+                        modifier = Modifier.size(28.dp)
+                    )
                 }
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (syncState.isSignedIn) {
-                            syncState.accountName?.takeIf { it.isNotBlank() } ?: "Account"
-                        } else {
-                            "Guest"
-                        },
+                        text = syncState.accountName ?: if (syncState.isSignedIn) "Signed in" else "Local account",
                         style = MaterialTheme.typography.titleMedium,
-                        color = HealthColors.OnSurface,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = if (syncState.isSignedIn) {
-                            syncState.accountEmail?.takeIf { it.isNotBlank() } ?: "Google"
-                        } else {
-                            "Local-first"
-                        },
-                        style = TabularMonoStyle,
-                        color = HealthColors.OnSurfaceVariant,
+                        text = syncState.accountEmail ?: "Offline-first mode active",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    StatusBadge(syncState = syncState, isPullSyncParked = isPullSyncParked)
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isPullSyncParked) semantics.infoContainer else semantics.positiveContainer
+                ) {
+                    Text(
+                        text = if (isPullSyncParked) "Local-only pull" else "Sync active",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isPullSyncParked) semantics.onInfoContainer else semantics.onPositiveContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
                 }
             }
 
-            // 2. Auth / Sync Diagnostic Error Banner
             if (authFeedback != null) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(HealthColors.ErrorContainer)
-                        .border(1.dp, HealthColors.Error.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
-                        .padding(HealthSpacing.Md),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = colors.secondaryContainer,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.padding(horizontal = HealthSpacing.Md, vertical = HealthSpacing.Sm),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
                     ) {
-                        Text(
-                            text = "Auth Notice · ${authFeedback.errorCode}",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = HealthColors.Error
+                        Icon(
+                            imageVector = Icons.Outlined.Info,
+                            contentDescription = null,
+                            tint = colors.onSecondaryContainer,
+                            modifier = Modifier.size(18.dp)
                         )
-                        TextButton(onClick = onDismissAuthFeedback) {
-                            Text("Dismiss", color = HealthColors.OnErrorContainer)
-                        }
+                        Text(
+                            text = authFeedback.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSecondaryContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = onDismissAuthFeedback) { Text("OK") }
                     }
-                    Text(
-                        text = authFeedback.message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = HealthColors.OnErrorContainer
-                    )
-                }
-            } else if (!syncState.errorMessage.isNullOrBlank()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(HealthColors.AmberContainer)
-                        .border(1.dp, HealthColors.AmberAccent.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
-                        .padding(HealthSpacing.Md),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = "Sync Diagnostic",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = HealthColors.AmberAccent
-                    )
-                    Text(
-                        text = syncState.errorMessage,
-                        style = TabularMonoStyle,
-                        color = HealthColors.OnSurface
-                    )
                 }
             }
 
-            // 3. 3-Tile Quick Row (Sync / Backup / Diagnostics)
+            // 3 Quick Action Tiles: Sync / Backup (real JSON export!) / Health
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
             ) {
-                QuickSystemTile(
+                QuickSheetTile(
                     icon = Icons.Outlined.Refresh,
-                    label = if (syncState.status == SyncStatus.SYNCING) "Syncing" else "Push Sync",
-                    accent = HealthColors.Primary,
-                    container = HealthColors.PrimaryContainer,
-                    animationBudget = animationBudget,
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        if (syncState.isSignedIn) onSyncNowClick() else onSignInClick()
-                    },
+                    label = "Sync",
+                    accent = colors.primary,
+                    container = colors.primaryContainer,
+                    onClick = onSyncNowClick,
                     modifier = Modifier
                         .weight(1f)
                         .testTag("account_tile_sync")
                 )
-                QuickSystemTile(
-                    icon = Icons.Outlined.Settings,
-                    label = "RC Refresh",
-                    accent = HealthColors.CyanAccent,
-                    container = HealthColors.CyanContainer,
-                    animationBudget = animationBudget,
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onRefreshSdui()
-                    },
+                QuickSheetTile(
+                    icon = Icons.Outlined.CheckCircle,
+                    label = "Backup",
+                    accent = semantics.positive,
+                    container = semantics.positiveContainer,
+                    onClick = { backupLauncher.launch("healthindia360-backup.json") },
                     modifier = Modifier
                         .weight(1f)
-                        .testTag("account_tile_rc_refresh")
+                        .testTag("account_tile_backup")
                 )
-                QuickSystemTile(
-                    icon = Icons.Outlined.Info,
-                    label = "Diagnostics",
-                    accent = HealthColors.Tertiary,
-                    container = HealthColors.TertiaryContainer,
-                    animationBudget = animationBudget,
+                QuickSheetTile(
+                    icon = Icons.Filled.Favorite,
+                    label = "Health",
+                    accent = semantics.info,
+                    container = semantics.infoContainer,
                     onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        showDiagnostics = !showDiagnostics
+                        onDismiss()
+                        onOpenHealthHub()
                     },
                     modifier = Modifier
                         .weight(1f)
-                        .testTag("account_tile_diagnostics")
+                        .testTag("account_tile_health")
                 )
             }
 
-            // 4. Sync Status & Grouped Hairline Settings
+            if (backupStatus != null) {
+                Text(
+                    text = backupStatus.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = semantics.positive,
+                    modifier = Modifier.testTag("account_backup_status")
+                )
+            }
+
+            // Auth controls
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
+            ) {
+                if (!syncState.isSignedIn) {
+                    Button(
+                        onClick = onSignInClick,
+                        shapes = ButtonDefaults.shapes(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = HealthSpacing.TouchTarget)
+                            .testTag("account_signin_button")
+                    ) {
+                        Text("Sign in with Google")
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = onSwitchAccountClick,
+                        shapes = ButtonDefaults.shapes(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = HealthSpacing.TouchTarget)
+                    ) {
+                        Text("Switch account")
+                    }
+                    OutlinedButton(
+                        onClick = { confirmSignOut = true },
+                        shapes = ButtonDefaults.shapes(),
+                        modifier = Modifier
+                            .heightIn(min = HealthSpacing.TouchTarget)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ExitToApp,
+                            contentDescription = "Sign out",
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.size(4.dp))
+                        Text("Sign out")
+                    }
+                }
+            }
+
+            // Sync status & GZIP snapshot size
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(HealthColors.SurfaceContainer)
-                    .border(1.dp, HealthColors.OutlineVariant, RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.surfaceContainer)
+                    .border(1.dp, colors.outlineVariant, RoundedCornerShape(16.dp))
+                    .padding(HealthSpacing.Lg),
+                verticalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(HealthSpacing.Lg),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
-                        Text(
-                            text = "Last synced",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = HealthColors.OnSurfaceVariant
-                        )
-                        Text(
-                            text = syncState.lastSyncedLabel,
-                            style = TabularMonoStyle,
-                            color = HealthColors.OnSurface
-                        )
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(
-                            text = "Pending",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = HealthColors.OnSurfaceVariant
-                        )
-                        Text(
-                            text = "${syncState.pendingChangesCount}",
-                            style = TabularMonoStyle,
-                            color = if (syncState.pendingChangesCount > 0) HealthColors.AmberAccent else HealthColors.MintAccent
-                        )
+                    Text("Cloud sync status", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    if (syncState.status == SyncStatus.SYNCING) {
+                        LoadingIndicator(modifier = Modifier.size(28.dp))
+                    } else {
+                        Text(syncState.status.name, style = TabularMonoStyle, color = colors.onSurfaceVariant)
                     }
                 }
-                HorizontalDivider(color = HealthColors.OutlineVariant)
-                HairlineToggleRow(
-                    title = "Auto Sync",
-                    subtitle = "",
+                InfoKvRow("Last synced", syncState.lastSyncedLabel)
+                InfoKvRow("Pending changes", "${syncState.pendingChangesCount}")
+                InfoKvRow(
+                    "Cloud snapshot (GZIP)",
+                    syncState.cloudCopySizeLabel ?: "No cloud copy yet",
+                    valueTag = "account_cloud_gzip_size"
+                )
+                if (!syncState.errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = syncState.errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.error
+                    )
+                }
+            }
+
+            // Preferences (Haptics + Sync toggles)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.surfaceContainer)
+                    .border(1.dp, colors.outlineVariant, RoundedCornerShape(16.dp))
+            ) {
+                SettingToggleRow(
+                    title = "Tactile haptics",
+                    checked = hapticsEnabled,
+                    onCheckedChange = onHapticsToggle,
+                    testTag = "account_toggle_haptics"
+                )
+                HorizontalDivider(thickness = 1.dp, color = colors.outlineVariant)
+                SettingToggleRow(
+                    title = "Auto push sync",
                     checked = syncState.autoSyncEnabled,
-                    onCheckedChange = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onAutoSyncToggle(it)
-                    },
-                    testTag = "account_toggle_autosync"
+                    onCheckedChange = onAutoSyncToggle
                 )
-                HorizontalDivider(color = HealthColors.OutlineVariant)
-                HairlineToggleRow(
-                    title = "Wi-Fi Only",
-                    subtitle = "",
+                HorizontalDivider(thickness = 1.dp, color = colors.outlineVariant)
+                SettingToggleRow(
+                    title = "Wi-Fi only sync",
                     checked = syncState.wifiOnlyEnabled,
-                    onCheckedChange = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onWifiOnlyToggle(it)
-                    },
-                    testTag = "account_toggle_wifi"
+                    onCheckedChange = onWifiOnlyToggle
                 )
-                HorizontalDivider(color = HealthColors.OutlineVariant)
-                HairlineToggleRow(
-                    title = "FCM Nudge",
-                    subtitle = "Parked",
+                HorizontalDivider(thickness = 1.dp, color = colors.outlineVariant)
+                SettingToggleRow(
+                    title = "Sync nudge alerts",
                     checked = syncState.fcmNudgeEnabled,
-                    onCheckedChange = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onFcmNudgeToggle(it)
-                    },
-                    testTag = "account_toggle_fcm"
+                    onCheckedChange = onFcmNudgeToggle
                 )
             }
 
-            // 5. SDUI / Remote Config & Parked Pull Sync Diagnostics
-            if (showDiagnostics) {
-                val diag = sduiState.diagnostics
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(HealthColors.SurfaceLowest)
-                        .border(1.dp, HealthColors.OutlineVariant, RoundedCornerShape(18.dp))
-                        .padding(HealthSpacing.Lg),
-                    verticalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
+            // Remote Config / SDUI Diagnostics (isolated from Backup!)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.surfaceContainer)
+                    .border(1.dp, colors.outlineVariant, RoundedCornerShape(16.dp))
+                    .padding(HealthSpacing.Lg),
+                verticalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Settings,
+                            contentDescription = null,
+                            tint = colors.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text("Remote Config (SDUI)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (sduiState.diagnostics.source == SduiSource.FALLBACK_AFTER_INVALID) {
+                            semantics.cautionContainer
+                        } else {
+                            colors.surfaceContainerHigh
+                        }
                     ) {
                         Text(
-                            text = "SDUI & Remote Config",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = HealthColors.OnSurface
-                        )
-                        val sourceColor = when (diag.source) {
-                            SduiSource.REMOTE_CONFIG -> HealthColors.MintAccent
-                            SduiSource.LOCAL_COMPILED_DEFAULT -> HealthColors.Primary
-                            SduiSource.FALLBACK_AFTER_INVALID -> HealthColors.AmberAccent
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = sourceColor.copy(alpha = 0.14f)
-                        ) {
-                            Text(
-                                text = diag.source.label,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = sourceColor,
-                                modifier = Modifier
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                                    .testTag("account_sdui_source_badge")
-                            )
-                        }
-                    }
-
-                    DiagnosticKvRow("Key", "hi360_command_sdui_v1 (v${diag.schemaVersion})")
-                    DiagnosticKvRow("Preset", "${diag.layoutPreset} · ${diag.componentCount} slots")
-                    DiagnosticKvRow("Pull Sync", if (isPullSyncParked) "PARKED_LOCAL_ONLY" else "ENABLED")
-                    DiagnosticKvRow("Status", diag.lastFetchStatus)
-                    if (!diag.fallbackReason.isNullOrBlank()) {
-                        DiagnosticKvRow("Fallback Reason", diag.fallbackReason)
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
-                    ) {
-                        OutlinedButton(
-                            onClick = onRefreshSdui,
-                            enabled = !sduiState.isFetching,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, HealthColors.OutlineVariant),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = HealthColors.CyanAccent),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = HealthSpacing.TouchTarget)
-                                .testTag("account_sdui_refresh_button")
-                        ) {
-                            if (sduiState.isFetching) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = HealthColors.CyanAccent
-                                )
+                            text = sduiState.diagnostics.source.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (sduiState.diagnostics.source == SduiSource.FALLBACK_AFTER_INVALID) {
+                                semantics.onCautionContainer
                             } else {
-                                Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                            }
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Fetch RC", maxLines = 1)
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onTestMalformedSdui()
+                                colors.onSurfaceVariant
                             },
-                            border = androidx.compose.foundation.BorderStroke(1.dp, HealthColors.OutlineVariant),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = HealthColors.AmberAccent),
                             modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = HealthSpacing.TouchTarget)
-                                .testTag("account_sdui_test_fallback_button")
-                        ) {
-                            Text("Verify Fallback", maxLines = 1)
-                        }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                .testTag("account_sdui_source_badge")
+                        )
                     }
                 }
-            }
-
-            // 6. Haptic Account Actions
-            if (!syncState.isSignedIn) {
-                Button(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onSignInClick()
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = HealthColors.Primary,
-                        contentColor = HealthColors.OnPrimary
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = HealthSpacing.TouchTarget)
-                        .testTag("account_signin_google_button")
-                ) {
-                    Icon(Icons.Outlined.AccountCircle, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Sign in with Google")
-                }
-            } else {
+                InfoKvRow("Schema version", "v${sduiState.diagnostics.schemaVersion}")
+                InfoKvRow("Fetch status", sduiState.diagnostics.lastFetchStatus)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
                 ) {
                     OutlinedButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSwitchAccountClick()
-                        },
-                        border = androidx.compose.foundation.BorderStroke(1.dp, HealthColors.OutlineVariant),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = HealthColors.OnSurface),
+                        onClick = onRefreshSdui,
+                        shapes = ButtonDefaults.shapes(),
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = HealthSpacing.TouchTarget)
-                            .testTag("account_switch_button")
+                            .testTag("account_refresh_config_button")
                     ) {
-                        Text("Switch Account", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("Refresh Config", maxLines = 1)
                     }
                     OutlinedButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onClearCloudCopyClick()
-                        },
-                        border = androidx.compose.foundation.BorderStroke(1.dp, HealthColors.OutlineVariant),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = HealthColors.AmberAccent),
+                        onClick = onTestMalformedSdui,
+                        shapes = ButtonDefaults.shapes(),
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = HealthSpacing.TouchTarget)
-                            .testTag("account_clear_cloud_button")
+                            .testTag("account_sdui_test_fallback_button")
                     ) {
-                        Icon(Icons.Outlined.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Clear Cloud", maxLines = 1)
+                        Text("Test Fallback", maxLines = 1)
                     }
                 }
+            }
+
+            // Destructive actions behind confirmation dialogs
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
+            ) {
                 OutlinedButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onSignOutClick()
-                    },
-                    border = androidx.compose.foundation.BorderStroke(1.dp, HealthColors.Error.copy(alpha = 0.4f)),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = HealthColors.Error),
+                    onClick = { confirmResetLocal = true },
+                    shapes = ButtonDefaults.shapes(),
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .weight(1f)
                         .heightIn(min = HealthSpacing.TouchTarget)
-                        .testTag("account_signout_button")
+                        .testTag("account_reset_medicine_button")
                 ) {
-                    Icon(Icons.AutoMirrored.Outlined.ExitToApp, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Sign Out")
+                    Icon(
+                        imageVector = Icons.Outlined.Delete,
+                        contentDescription = null,
+                        tint = colors.error,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.size(4.dp))
+                    Text("Reset meds", color = colors.error, maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = { confirmClearCloud = true },
+                    enabled = syncState.isSignedIn,
+                    shapes = ButtonDefaults.shapes(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = HealthSpacing.TouchTarget)
+                ) {
+                    Text("Clear cloud", maxLines = 1)
                 }
             }
+
+            Spacer(modifier = Modifier.height(HealthSpacing.Xs))
         }
+    }
+
+    if (confirmResetLocal) {
+        AlertDialog(
+            onDismissRequest = { confirmResetLocal = false },
+            title = { Text("Reset local medicine data?") },
+            text = { Text("This clears saved bills, reminders, and cancels all scheduled dose alarms on this device.") },
+            confirmButton = {
+                Button(onClick = {
+                    confirmResetLocal = false
+                    onResetMedicineDataClick()
+                }) { Text("Reset") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmResetLocal = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (confirmClearCloud) {
+        AlertDialog(
+            onDismissRequest = { confirmClearCloud = false },
+            title = { Text("Clear cloud snapshot?") },
+            text = { Text("Removes your compressed cloud snapshot. Local data on this device stays untouched.") },
+            confirmButton = {
+                Button(onClick = {
+                    confirmClearCloud = false
+                    onClearCloudCopyClick()
+                }) { Text("Clear") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearCloud = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (confirmSignOut) {
+        AlertDialog(
+            onDismissRequest = { confirmSignOut = false },
+            title = { Text("Sign out?") },
+            text = { Text("You can continue using Health India 360 locally. Cloud push sync pauses until you sign in again.") },
+            confirmButton = {
+                Button(onClick = {
+                    confirmSignOut = false
+                    onSignOutClick()
+                }) { Text("Sign out") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmSignOut = false }) { Text("Cancel") }
+            }
+        )
     }
 }
 
 @Composable
-private fun StatusBadge(
-    syncState: SyncMenuUiState,
-    isPullSyncParked: Boolean
-) {
-    val label = when {
-        syncState.status == SyncStatus.SYNCING -> "Pushing snapshot…"
-        syncState.status == SyncStatus.SYNCED -> "Push OK · Pull Parked"
-        syncState.status == SyncStatus.OFFLINE -> "Offline Local-First"
-        syncState.status == SyncStatus.ERROR -> "Sync Needs Attention"
-        isPullSyncParked -> "Local-First · Pull Parked"
-        else -> "Ready"
-    }
-    val color = when (syncState.status) {
-        SyncStatus.SYNCED -> HealthColors.MintAccent
-        SyncStatus.ERROR -> HealthColors.Error
-        SyncStatus.OFFLINE -> HealthColors.AmberAccent
-        else -> HealthColors.Primary
-    }
-    Surface(
-        shape = CircleShape,
-        color = color.copy(alpha = 0.14f)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = color, modifier = Modifier.size(12.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = color,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
-private fun QuickSystemTile(
+private fun QuickSheetTile(
     icon: ImageVector,
     label: String,
     accent: Color,
     container: Color,
-    animationBudget: AnimationBudget,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
+    val colors = MaterialTheme.colorScheme
     Column(
         modifier = modifier
             .heightIn(min = 76.dp)
-            .expressivePressScale(pressed, animationBudget)
             .clip(RoundedCornerShape(16.dp))
             .background(container)
             .border(1.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(16.dp))
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(vertical = HealthSpacing.Md, horizontal = HealthSpacing.Sm),
+            .expressivePress(role = Role.Button, onClick = onClick)
+            .padding(HealthSpacing.Md),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
     ) {
-        Icon(icon, contentDescription = label, tint = accent, modifier = Modifier.size(20.dp))
+        Icon(imageVector = icon, contentDescription = label, tint = accent, modifier = Modifier.size(22.dp))
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = HealthColors.OnSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = colors.onSurface,
+            maxLines = 1
         )
     }
 }
 
 @Composable
-private fun HairlineToggleRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    testTag: String
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = HealthSpacing.Lg, vertical = HealthSpacing.Sm),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Md)
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyMedium, color = HealthColors.OnSurface)
-            if (subtitle.isNotBlank()) {
-                Text(subtitle, style = TabularMonoStyle, color = HealthColors.OnSurfaceVariant)
-            }
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = HealthColors.OnPrimary,
-                checkedTrackColor = HealthColors.Primary,
-                uncheckedThumbColor = HealthColors.OnSurfaceVariant,
-                uncheckedTrackColor = HealthColors.SurfaceHigh,
-                uncheckedBorderColor = HealthColors.Outline
-            ),
-            modifier = Modifier.testTag(testTag)
-        )
-    }
-}
-
-@Composable
-private fun DiagnosticKvRow(key: String, value: String) {
+private fun InfoKvRow(label: String, value: String, valueTag: String? = null) {
+    val colors = MaterialTheme.colorScheme
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.Top
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = key,
-            style = MaterialTheme.typography.bodySmall,
-            color = HealthColors.OnSurfaceVariant,
-            modifier = Modifier.padding(end = HealthSpacing.Sm)
-        )
+        Text(label, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         Text(
             text = value,
-            style = TabularMonoStyle.copy(fontWeight = FontWeight.Medium),
-            color = HealthColors.OnSurface,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
+            style = TabularMonoStyle,
+            color = colors.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = if (valueTag != null) Modifier.testTag(valueTag) else Modifier
+        )
+    }
+}
+
+@Composable
+private fun SettingToggleRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String? = null
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .padding(horizontal = HealthSpacing.Lg, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.onSurface,
+            modifier = Modifier.weight(1f)
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = if (testTag != null) Modifier.testTag(testTag) else Modifier
         )
     }
 }

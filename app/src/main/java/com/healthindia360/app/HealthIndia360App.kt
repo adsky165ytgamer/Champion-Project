@@ -2,6 +2,7 @@ package com.healthindia360.app
 
 import android.app.Application
 import android.content.ComponentCallbacks2
+import com.healthindia360.app.data.UiPreferences
 import com.healthindia360.app.sdui.SduiRemoteConfigRepository
 import com.healthindia360.app.sync.FirebaseAuthGateway
 import com.healthindia360.app.sync.FirebaseSyncTransport
@@ -41,6 +42,10 @@ class HealthIndia360App : Application() {
 
     lateinit var authFeedback: DownUiAuthFeedback
         private set
+
+    val uiPreferences: UiPreferences by lazy {
+        UiPreferences(this)
+    }
 
     val firebaseAuthGateway: FirebaseAuthGateway by lazy {
         FirebaseAuthGateway(appContext = this)

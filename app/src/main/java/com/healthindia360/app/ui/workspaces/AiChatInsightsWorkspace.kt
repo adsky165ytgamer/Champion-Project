@@ -1,15 +1,12 @@
 package com.healthindia360.app.ui.workspaces
 
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,14 +24,23 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ContainedLoadingIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,485 +49,395 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.healthindia360.app.R
+import com.healthindia360.app.data.InsightRecommendation
+import com.healthindia360.app.ui.CoachMessage
 import com.healthindia360.app.ui.GeminiCoachUiState
 import com.healthindia360.app.ui.InsightsViewModel
 import com.healthindia360.app.ui.MedicineUiState
-import com.healthindia360.app.ui.theme.HealthColors
+import com.healthindia360.app.ui.components.ActionPill
+import com.healthindia360.app.ui.components.ScreenAuraHeader
+import com.healthindia360.app.ui.theme.HealthHaptics
 import com.healthindia360.app.ui.theme.HealthSpacing
-import com.healthindia360.app.ui.theme.HeroShape
-import com.healthindia360.app.ui.theme.PassiveGeminiGlowBackdrop
+import com.healthindia360.app.ui.theme.KpiNumericStyle
+import com.healthindia360.app.ui.theme.LocalHapticsEnabled
 import com.healthindia360.app.ui.theme.TabularMonoStyle
-import com.healthindia360.app.ui.theme.passiveGeminiGlow
+import com.healthindia360.app.ui.theme.expressivePress
+import com.healthindia360.app.ui.theme.semanticColors
 import com.projectdown.stack.adaptive.AdaptiveUiSpec
-import com.projectdown.stack.optimizer.AnimationBudget
 import java.util.Locale
 
 /**
- * Workspace 4 — AI Chat Insights (Zero-White Dark OLED + Passive Blurred Gemini Glow).
- * Strict 16dp outer / 12dp gap / 16dp card rhythm, uniform 40dp icon rails (24dp glyph),
- * equal-height summary cards, stripped filler copy, and glowing composer.
+ * Authoritative clinical AI Insights Workspace (zero neon halos):
+ * - Visible `Doses` / `Active` / `Bills` quick summary tiles
+ * - Expandable `geminiSummary` (toggle beyond 3 lines)
+ * - Separated **Clear Chat** (local reset) vs **Refresh AI** (network call) + explicit **Retry Gemini** on error
+ * - Renders **all** `recommendations` cards with pillar, guidance, and action navigation
+ * - Short chip labels (`Doses`, `Bills`, `Sleep`, `Checks`) dispatching full contextual prompts
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun AiChatInsightsWorkspace(
     vm: InsightsViewModel,
     medicineState: MedicineUiState,
-    adaptiveSpec: AdaptiveUiSpec,
+    @Suppress("UNUSED_PARAMETER") adaptiveSpec: AdaptiveUiSpec,
     onNavigateToFitness: (Int) -> Unit
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
-    val haptic = LocalHapticFeedback.current
+    val colors = MaterialTheme.colorScheme
+    val semantics = MaterialTheme.semanticColors
+    val view = LocalView.current
+    val hapticsEnabled = LocalHapticsEnabled.current
+
     var promptInput by rememberSaveable { mutableStateOf("") }
-    val budget = adaptiveSpec.animationBudget
+    var expandSummary by rememberSaveable { mutableStateOf(false) }
+
     val isAiActive = state.isGeminiInsightsLoading ||
         state.coachState is GeminiCoachUiState.Loading ||
         state.coachState is GeminiCoachUiState.Streaming
 
-    val quickChips = listOf("Doses", "Checks", "Bills", "Sleep")
+    val quickChips = listOf(
+        "Doses" to "Review my medication schedule today (${medicineState.takenTodayCount}/${medicineState.reminders.size} taken, ${medicineState.activeReminderCount} active) and suggest practical adherence tips.",
+        "Bills" to "Summarize my recent medical bills totaling ₹${String.format(Locale.US, "%.0f", medicineState.totalBillsInr)} across ${medicineState.bills.size} saved entries and ways to track recurring costs.",
+        "Sleep" to "Analyze my sleep consistency (${state.snapshot.sleepConsistencyLabel}, ${state.snapshot.sleepRoundedHalfHours} hr vs ${state.snapshot.sleepGoalHours} hr goal) and give one wind-down tip for tonight.",
+        "Checks" to "Based on my readiness score (${state.report.readinessScore}/100), steps (${state.snapshot.stepsTotal}), water (${state.snapshot.waterTotalMl} ml), and sleep, what should I focus on next today?"
+    )
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(HealthColors.Background)
+            .background(colors.background),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Blurred ambient Gemini glow behind header
-        PassiveGeminiGlowBackdrop(
-            isPulsing = isAiActive,
-            intensity = if (isAiActive) 0.16f else 0.13f,
-            animationBudget = budget,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(220.dp)
-                .align(Alignment.TopCenter)
-        )
-
-        // Blurred ambient Gemini glow behind bottom composer
-        PassiveGeminiGlowBackdrop(
-            isPulsing = isAiActive,
-            intensity = if (isAiActive) 0.16f else 0.10f,
-            animationBudget = budget,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(120.dp)
-                .align(Alignment.BottomCenter)
-        )
-
         Column(
-            modifier = Modifier.fillMaxSize(),
-            horizontalAlignment = Alignment.CenterHorizontally
+            modifier = Modifier
+                .weight(1f)
+                .widthIn(max = 860.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = HealthSpacing.Lg, vertical = HealthSpacing.Md),
+            verticalArrangement = Arrangement.spacedBy(HealthSpacing.Md)
         ) {
+            // Header strip: short title + Refresh AI (separate from Clear Chat!)
+            ScreenAuraHeader(
+                title = "Insights",
+                actionLabel = "Refresh AI",
+                actionAccent = colors.onTertiaryContainer,
+                actionContainer = colors.tertiaryContainer,
+                actionIconVector = Icons.Filled.Refresh,
+                actionTestTag = "insights_refresh_ai_button",
+                onActionClick = { vm.forceRefresh() }
+            )
+
+            // Quick context tiles: Doses / Active / Bills
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
+            ) {
+                ContextStatTile(
+                    label = "Doses",
+                    value = "${medicineState.takenTodayCount}/${medicineState.reminders.size}",
+                    modifier = Modifier.weight(1f)
+                )
+                ContextStatTile(
+                    label = "Active",
+                    value = "${medicineState.activeReminderCount}",
+                    modifier = Modifier.weight(1f)
+                )
+                ContextStatTile(
+                    label = "Bills",
+                    value = "₹${String.format(Locale.US, "%.0f", medicineState.totalBillsInr)}",
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            // Focal summary & readiness card (expandable geminiSummary + Retry Gemini)
             Column(
                 modifier = Modifier
-                    .weight(1f)
-                    .widthIn(max = 860.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = HealthSpacing.Lg, vertical = HealthSpacing.Md),
-                verticalArrangement = Arrangement.spacedBy(HealthSpacing.Md)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(colors.surfaceContainer)
+                    .border(1.dp, colors.outlineVariant, RoundedCornerShape(20.dp))
+                    .animateContentSize()
+                    .padding(HealthSpacing.Lg)
+                    .testTag("insights_hero_card"),
+                verticalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
             ) {
-                // Hero Card
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(HeroShape)
-                        .background(HealthColors.SurfaceLow)
-                        .passiveGeminiGlow(
-                            isPulsing = isAiActive,
-                            intensity = if (isAiActive) 0.16f else 0.12f,
-                            animationBudget = budget
-                        )
-                        .border(1.dp, HealthColors.OutlineVariant, HeroShape)
-                        .padding(HealthSpacing.Lg)
-                        .animateContentSize(if (budget == AnimationBudget.NONE) snap() else tween(180))
-                        .testTag("insights_hero_card"),
-                    verticalArrangement = Arrangement.spacedBy(HealthSpacing.Md)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Md),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconTile40(
-                            iconRes = R.drawable.ic_nav_insights,
-                            contentDescription = "AI Insights",
-                            tint = HealthColors.Tertiary,
-                            container = HealthColors.TertiaryContainer
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "AI Insights",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = HealthColors.OnSurface,
-                                maxLines = 1
-                            )
-                            Text(
-                                text = "${state.report.readinessScore}/100 · ${state.report.source.label}",
-                                style = TabularMonoStyle,
-                                color = HealthColors.Tertiary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Surface(
-                            shape = CircleShape,
-                            color = HealthColors.SurfaceHighest,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                vm.forceRefresh()
-                            },
-                            modifier = Modifier
-                                .heightIn(min = HealthSpacing.TouchTarget)
-                                .testTag("insights_refresh_button")
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 12.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Refresh,
-                                    contentDescription = "Refresh",
-                                    tint = HealthColors.Primary,
-                                    modifier = Modifier.size(HealthSpacing.IconSize)
-                                )
-                            }
-                        }
-                    }
-
-                    if (state.isGeminiInsightsLoading) {
-                        LinearProgressIndicator(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(4.dp)
-                                .clip(CircleShape),
-                            color = HealthColors.Tertiary,
-                            trackColor = HealthColors.SurfaceHighest
-                        )
-                    }
-
-                    Text(
-                        text = when {
-                            state.geminiSummary.isNotBlank() -> state.geminiSummary
-                            state.geminiError != null -> state.geminiError.orEmpty()
-                            else -> state.report.headline
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (state.geminiError != null) HealthColors.Error else HealthColors.OnSurface,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                // Equal-height Structured Summary Cards
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Md)
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    StructuredInsightMiniCard(
-                        label = "Doses",
-                        value = "${medicineState.takenTodayCount}/${medicineState.reminders.size}",
-                        accent = HealthColors.MintAccent,
-                        container = HealthColors.MintContainer,
-                        iconRes = R.drawable.ic_bento_reminder,
-                        modifier = Modifier.weight(1f)
-                    )
-                    StructuredInsightMiniCard(
-                        label = "Active",
-                        value = "${medicineState.activeReminderCount}",
-                        accent = HealthColors.Secondary,
-                        container = HealthColors.SecondaryContainer,
-                        iconRes = R.drawable.ic_bento_ocr,
-                        modifier = Modifier.weight(1f)
-                    )
-                    StructuredInsightMiniCard(
-                        label = "Bills",
-                        value = "₹${String.format(Locale.US, "%.0f", medicineState.totalBillsInr)}",
-                        accent = HealthColors.AmberAccent,
-                        container = HealthColors.AmberContainer,
-                        iconRes = R.drawable.ic_bento_bill,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Column {
+                        Text(
+                            text = state.report.statusLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.onSurfaceVariant
+                        )
+                        Text(
+                            text = "${state.report.readinessScore}/100",
+                            style = KpiNumericStyle,
+                            color = colors.primary
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = colors.surfaceContainerHigh
+                    ) {
+                        Text(
+                            text = state.report.source.name.replace("_", " "),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
                 }
 
-                // Compact 1-word Quick Chips
-                FlowRow(
+                if (isAiActive) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Md),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                    ) {
+                        ContainedLoadingIndicator(modifier = Modifier.size(40.dp))
+                        Text(
+                            text = "Analyzing your daily health context…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant
+                        )
+                    }
+                }
+
+                val summaryText = when {
+                    state.geminiSummary.isNotBlank() -> state.geminiSummary
+                    else -> state.report.headline
+                }
+                Text(
+                    text = summaryText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurface,
+                    maxLines = if (expandSummary) Int.MAX_VALUE else 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("insights_summary_text")
+                )
+
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm),
-                    verticalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    quickChips.forEachIndexed { idx, chip ->
-                        Surface(
-                            shape = CircleShape,
-                            color = HealthColors.SurfaceContainer,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                vm.askCoach(chip)
-                            },
+                    if (summaryText.length > 120) {
+                        TextButton(
+                            onClick = { expandSummary = !expandSummary },
                             modifier = Modifier
                                 .heightIn(min = HealthSpacing.TouchTarget)
-                                .border(1.dp, HealthColors.OutlineVariant, CircleShape)
-                                .testTag("gemini_quick_prompt_$idx")
+                                .testTag("insights_summary_expand_button")
                         ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                            ) {
-                                Text(
-                                    text = chip,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = HealthColors.OnSurface,
-                                    maxLines = 1
-                                )
-                            }
+                            Text(if (expandSummary) "Show less" else "Read more")
+                        }
+                    } else {
+                        Spacer(Modifier.size(1.dp))
+                    }
+
+                    if (state.coachMessages.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = {
+                                promptInput = ""
+                                vm.clearCoachChat()
+                            },
+                            shapes = ButtonDefaults.shapes(),
+                            modifier = Modifier
+                                .heightIn(min = HealthSpacing.TouchTarget)
+                                .testTag("insights_clear_chat_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Delete,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.size(4.dp))
+                            Text("Clear chat")
                         }
                     }
                 }
 
-                // Conversation Thread
+                if (state.geminiError != null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colors.errorContainer)
+                            .padding(HealthSpacing.Md),
+                        verticalArrangement = Arrangement.spacedBy(HealthSpacing.Xs)
+                    ) {
+                        Text(
+                            text = state.geminiError.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onErrorContainer
+                        )
+                        ActionPill(
+                            label = "Retry Gemini",
+                            accent = colors.onErrorContainer,
+                            container = colors.error.copy(alpha = 0.16f),
+                            iconVector = Icons.Filled.Refresh,
+                            onClick = { vm.forceRefresh() },
+                            modifier = Modifier.testTag("insights_retry_gemini_button")
+                        )
+                    }
+                }
+            }
+
+            // All recommendation cards (zero hidden items)
+            if (state.report.recommendations.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)) {
+                    Text(
+                        text = "Recommendations (${state.report.recommendations.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.onSurface
+                    )
+                    state.report.recommendations.forEach { rec ->
+                        RecommendationCard(
+                            rec = rec,
+                            onAction = { onNavigateToFitness(rec.targetTab) }
+                        )
+                    }
+                }
+            }
+
+            // Active Q&A transcript
+            if (state.coachMessages.isNotEmpty() || state.coachState is GeminiCoachUiState.Streaming || state.coachState is GeminiCoachUiState.Error) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("gemini_coach_card"),
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(colors.surfaceContainer)
+                        .border(1.dp, colors.outlineVariant, RoundedCornerShape(20.dp))
+                        .padding(HealthSpacing.Lg),
                     verticalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
                 ) {
-                    if (state.coachMessages.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Chat",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = HealthColors.OnSurfaceVariant
-                            )
-                            Surface(
-                                shape = CircleShape,
-                                color = HealthColors.SurfaceContainer,
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    vm.clearCoachChat()
-                                },
-                                modifier = Modifier.heightIn(min = HealthSpacing.TouchTarget)
-                            ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(horizontal = 12.dp)
-                                ) {
-                                    Text("Clear", style = MaterialTheme.typography.labelMedium, color = HealthColors.OnSurfaceVariant)
-                                }
-                            }
-                        }
-                        state.coachMessages.forEach { msg ->
-                            val isUser = msg.role == "user"
-                            ChatBubbleDark(
-                                speaker = if (isUser) "YOU" else "AI",
-                                text = msg.text,
-                                isUser = isUser
-                            )
-                        }
+                    Text(
+                        text = "Conversation",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.onSurfaceVariant
+                    )
+                    state.coachMessages.forEach { msg ->
+                        ChatBubble(message = msg)
                     }
-
-                    when (val coach = state.coachState) {
-                        GeminiCoachUiState.Idle,
-                        is GeminiCoachUiState.Success -> Unit
-                        GeminiCoachUiState.Loading -> {
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = HealthColors.SurfaceLow,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .passiveGeminiGlow(isPulsing = true, intensity = 0.15f, animationBudget = budget)
-                                    .border(1.dp, HealthColors.OutlineVariant, RoundedCornerShape(18.dp))
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(HealthSpacing.Lg),
-                                    verticalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
-                                ) {
-                                    Text("Thinking...", style = TabularMonoStyle, color = HealthColors.CyanAccent)
-                                    LinearProgressIndicator(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(4.dp)
-                                            .clip(CircleShape),
-                                        color = HealthColors.CyanAccent,
-                                        trackColor = HealthColors.SurfaceHighest
-                                    )
-                                }
-                            }
-                        }
+                    when (val cs = state.coachState) {
                         is GeminiCoachUiState.Streaming -> {
-                            ChatBubbleDark(speaker = "AI", text = coach.text, isUser = false)
+                            ChatBubble(CoachMessage(role = "model", text = cs.text))
                         }
                         is GeminiCoachUiState.Error -> {
                             Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = HealthColors.ErrorContainer,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .border(1.dp, HealthColors.Error.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
-                                    .testTag("gemini_coach_error")
+                                shape = RoundedCornerShape(12.dp),
+                                color = colors.errorContainer,
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text(
-                                    text = coach.message,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = HealthColors.OnErrorContainer,
-                                    modifier = Modifier.padding(HealthSpacing.Lg)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Compact Action Rail
-                if (state.report.recommendations.isNotEmpty()) {
-                    Text(
-                        text = "Actions",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = HealthColors.OnSurface
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)) {
-                        state.report.recommendations.take(2).forEach { rec ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(HealthColors.SurfaceContainer)
-                                    .border(1.dp, HealthColors.OutlineVariant, RoundedCornerShape(18.dp))
-                                    .heightIn(min = 64.dp)
-                                    .padding(HealthSpacing.Lg),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Md)
-                            ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .size(HealthSpacing.IconContainerSize)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(HealthColors.PrimaryContainer)
+                                Column(
+                                    modifier = Modifier.padding(HealthSpacing.Md),
+                                    verticalArrangement = Arrangement.spacedBy(HealthSpacing.Xs)
                                 ) {
                                     Text(
-                                        text = rec.pillar.label.take(2).uppercase(),
-                                        style = TabularMonoStyle,
-                                        color = HealthColors.Primary
+                                        text = cs.message,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.onErrorContainer
                                     )
-                                }
-                                Text(
-                                    text = rec.title,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = HealthColors.OnSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Surface(
-                                    shape = CircleShape,
-                                    color = HealthColors.SurfaceHigh,
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onNavigateToFitness(rec.targetTab)
-                                    },
-                                    modifier = Modifier.heightIn(min = HealthSpacing.TouchTarget)
-                                ) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier.padding(horizontal = 10.dp)
+                                    TextButton(
+                                        onClick = {
+                                            val lastUser = state.coachMessages.lastOrNull { it.role == "user" }?.text
+                                            if (!lastUser.isNullOrBlank()) vm.askCoach(lastUser)
+                                        }
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                            contentDescription = "Open",
-                                            tint = HealthColors.OnSurfaceVariant,
-                                            modifier = Modifier.size(HealthSpacing.IconSize)
-                                        )
+                                        Text("Retry prompt")
                                     }
                                 }
                             }
                         }
+                        else -> Unit
                     }
                 }
-
-                Spacer(modifier = Modifier.height(HealthSpacing.Sm))
             }
 
-            // Floating Glowing Bottom Composer
-            Box(
+            Spacer(modifier = Modifier.height(HealthSpacing.Xs))
+        }
+
+        // Bottom composer with contextual quick prompt chips (clean tonal bar, zero neon glow)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(colors.surfaceContainerLow)
+                .border(1.dp, colors.outlineVariant)
+                .padding(horizontal = HealthSpacing.Lg, vertical = HealthSpacing.Sm),
+            verticalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
+            ) {
+                quickChips.forEach { (chipLabel, fullPrompt) ->
+                    AssistChip(
+                        onClick = {
+                            HealthHaptics.selectionTick(view, hapticsEnabled)
+                            vm.askCoach(fullPrompt)
+                        },
+                        label = { Text(chipLabel, maxLines = 1) },
+                        modifier = Modifier
+                            .heightIn(min = HealthSpacing.TouchTarget)
+                            .testTag("insights_chip_${chipLabel.lowercase()}")
+                    )
+                }
+            }
+
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 860.dp)
-                    .padding(horizontal = HealthSpacing.Lg, vertical = HealthSpacing.Md)
+                    .align(Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
             ) {
-                Row(
+                OutlinedTextField(
+                    value = promptInput,
+                    onValueChange = { promptInput = it },
+                    placeholder = { Text("Ask about doses, sleep, or bills") },
+                    maxLines = 3,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(26.dp))
-                        .background(HealthColors.SurfaceContainer)
-                        .passiveGeminiGlow(
-                            isPulsing = isAiActive,
-                            intensity = if (isAiActive) 0.16f else 0.10f,
-                            animationBudget = budget
-                        )
-                        .border(1.dp, HealthColors.OutlineVariant, RoundedCornerShape(26.dp))
-                        .padding(horizontal = HealthSpacing.Sm, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
+                        .weight(1f)
+                        .testTag("gemini_coach_input")
+                )
+                FilledIconButton(
+                    onClick = {
+                        val trimmed = promptInput.trim()
+                        if (trimmed.isNotEmpty()) {
+                            HealthHaptics.selectionTick(view, hapticsEnabled)
+                            promptInput = ""
+                            vm.askCoach(trimmed)
+                        }
+                    },
+                    shape = MaterialShapes.Cookie9Sided.toShape(),
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = if (promptInput.isNotBlank()) colors.primary else colors.surfaceContainerHigh,
+                        contentColor = if (promptInput.isNotBlank()) colors.onPrimary else colors.onSurfaceVariant
+                    ),
+                    modifier = Modifier
+                        .size(HealthSpacing.TouchTarget)
+                        .testTag("gemini_coach_send_button")
                 ) {
-                    OutlinedTextField(
-                        value = promptInput,
-                        onValueChange = { promptInput = it },
-                        placeholder = {
-                            Text(
-                                "Ask AI...",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = HealthColors.OnSurfaceVariant
-                            )
-                        },
-                        singleLine = false,
-                        maxLines = 3,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Color.Transparent,
-                            unfocusedBorderColor = Color.Transparent,
-                            focusedContainerColor = Color.Transparent,
-                            unfocusedContainerColor = Color.Transparent,
-                            focusedTextColor = HealthColors.OnSurface,
-                            unfocusedTextColor = HealthColors.OnSurface,
-                            cursorColor = HealthColors.Primary
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("gemini_coach_input")
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Send,
+                        contentDescription = "Send prompt"
                     )
-
-                    IconButton(
-                        onClick = {
-                            val trimmed = promptInput.trim()
-                            if (trimmed.isNotEmpty()) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                promptInput = ""
-                                vm.askCoach(trimmed)
-                            }
-                        },
-                        enabled = promptInput.isNotBlank() && state.coachState !is GeminiCoachUiState.Loading,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(
-                                if (promptInput.isNotBlank()) HealthColors.SurfaceHighest else HealthColors.SurfaceHigh
-                            )
-                            .testTag("gemini_coach_send_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Send,
-                            contentDescription = "Send",
-                            tint = if (promptInput.isNotBlank()) HealthColors.Primary else HealthColors.OnSurfaceVariant,
-                            modifier = Modifier.size(HealthSpacing.IconSize)
-                        )
-                    }
                 }
             }
         }
@@ -529,76 +445,116 @@ fun AiChatInsightsWorkspace(
 }
 
 @Composable
-private fun StructuredInsightMiniCard(
+private fun ContextStatTile(
     label: String,
     value: String,
-    accent: Color,
-    container: Color,
-    iconRes: Int,
     modifier: Modifier = Modifier
 ) {
+    val colors = MaterialTheme.colorScheme
     Column(
         modifier = modifier
-            .height(112.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(HealthColors.SurfaceContainer)
-            .border(1.dp, HealthColors.OutlineVariant, RoundedCornerShape(18.dp))
-            .padding(HealthSpacing.Md),
-        verticalArrangement = Arrangement.SpaceBetween
+            .clip(RoundedCornerShape(14.dp))
+            .background(colors.surfaceContainer)
+            .border(1.dp, colors.outlineVariant, RoundedCornerShape(14.dp))
+            .padding(horizontal = HealthSpacing.Md, vertical = HealthSpacing.Sm),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        IconTile40(
-            iconRes = iconRes,
-            contentDescription = label,
-            tint = accent,
-            container = container
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.onSurfaceVariant,
+            maxLines = 1
         )
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = value,
+            style = TabularMonoStyle,
+            fontWeight = FontWeight.Bold,
+            color = colors.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun RecommendationCard(
+    rec: InsightRecommendation,
+    onAction: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(colors.surfaceContainer)
+            .border(1.dp, colors.outlineVariant, RoundedCornerShape(16.dp))
+            .expressivePress(role = Role.Button, onClick = onAction)
+            .padding(HealthSpacing.Lg)
+            .testTag("insight_rec_${rec.id}"),
+        verticalArrangement = Arrangement.spacedBy(HealthSpacing.Xs)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = HealthColors.OnSurfaceVariant,
-                maxLines = 1
+                text = rec.pillar.label,
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.primary
             )
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = rec.actionLabel,
+                tint = colors.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+        Text(
+            text = rec.title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = colors.onSurface
+        )
+        Text(
+            text = rec.guidance,
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant
+        )
+        if (rec.actionLabel.isNotBlank()) {
             Text(
-                text = value,
-                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
-                fontWeight = FontWeight.Bold,
-                color = HealthColors.OnSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                text = rec.actionLabel,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.primary
             )
         }
     }
 }
 
 @Composable
-private fun ChatBubbleDark(
-    speaker: String,
-    text: String,
-    isUser: Boolean
-) {
+private fun ChatBubble(message: CoachMessage) {
+    val colors = MaterialTheme.colorScheme
+    val isUser = message.role == "user"
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(if (isUser) HealthColors.PrimaryContainer else HealthColors.SurfaceContainer)
-            .border(
-                1.dp,
-                if (isUser) HealthColors.Primary.copy(alpha = 0.25f) else HealthColors.OutlineVariant,
-                RoundedCornerShape(18.dp)
-            )
-            .padding(HealthSpacing.Lg),
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (isUser) colors.primaryContainer else colors.surfaceContainerLow)
+            .border(1.dp, colors.outlineVariant, RoundedCornerShape(14.dp))
+            .padding(HealthSpacing.Md),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Text(
-            text = speaker,
-            style = TabularMonoStyle,
-            color = if (isUser) HealthColors.Primary else HealthColors.Tertiary
+            text = if (isUser) "You" else "Assistant",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = if (isUser) colors.onPrimaryContainer else colors.tertiary
         )
         Text(
-            text = text,
+            text = message.text,
             style = MaterialTheme.typography.bodyMedium,
-            color = HealthColors.OnSurface
+            color = if (isUser) colors.onPrimaryContainer else colors.onSurface
         )
     }
 }

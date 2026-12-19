@@ -1,18 +1,14 @@
 package com.healthindia360.app.ui.workspaces
 
-import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,18 +26,24 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -49,16 +51,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.healthindia360.app.R
 import com.healthindia360.app.data.DayBalancePoint
+import com.healthindia360.app.data.MedicineReminder
 import com.healthindia360.app.data.SleepMath
 import com.healthindia360.app.sdui.SduiActionId
 import com.healthindia360.app.sdui.SduiSlotRenderer
@@ -69,26 +79,28 @@ import com.healthindia360.app.ui.MedicineUiState
 import com.healthindia360.app.ui.SleepUiState
 import com.healthindia360.app.ui.StepsUiState
 import com.healthindia360.app.ui.UiState
-import com.healthindia360.app.ui.theme.HealthColors
+import com.healthindia360.app.ui.components.ActionPill
+import com.healthindia360.app.ui.components.ScreenAuraHeader
+import com.healthindia360.app.ui.theme.HealthHaptics
 import com.healthindia360.app.ui.theme.HealthSpacing
-import com.healthindia360.app.ui.theme.HeroShape
 import com.healthindia360.app.ui.theme.KpiNumericStyle
-import com.healthindia360.app.ui.theme.PassiveGeminiGlowBackdrop
+import com.healthindia360.app.ui.theme.LocalHapticsEnabled
 import com.healthindia360.app.ui.theme.TabularMonoStyle
-import com.healthindia360.app.ui.theme.expressivePressScale
-import com.healthindia360.app.ui.theme.passiveGeminiGlow
+import com.healthindia360.app.ui.theme.expressivePress
+import com.healthindia360.app.ui.theme.semanticColors
 import com.projectdown.stack.adaptive.AdaptiveUiSpec
-import com.projectdown.stack.optimizer.AnimationBudget
 import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Workspace 1 — Home Command Center (Zero-White Dark OLED M3 Expressive).
- * Strict 16dp outer / 12dp gap / 16dp card rhythm, uniform 40dp icon rails (24dp glyph),
- * equal-height 2×2 KPI grid, restored 7-Day Report Card + breakdown sheet,
- * passive blurred Gemini ambient glow, and stripped filler copy.
+ * Home Command Center built with authoritative clinical Material 3 Expressive styling:
+ * - Dynamic Material You color roles & semantic status colors
+ * - Interactive 7-day Compose/Canvas balance chart (tap a day to inspect tabular pillar breakdown)
+ * - Focal next due dose card (`Taken` / `+15m` / `Undo`)
+ * - Full expandable schedule (no `.take(4)` hiding)
+ * - Equal-height 2×2 KPI summary grid & restored 7-day breakdown sheet
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun CommandCenterScreen(
     adaptiveSpec: AdaptiveUiSpec,
@@ -104,6 +116,7 @@ fun CommandCenterScreen(
     onQuickAddWater250: () -> Unit,
     onLoadSampleDay: () -> Unit,
     onToggleReminderTaken: (String) -> Unit,
+    onSnoozeReminder15m: (String) -> Unit,
     onOpenMedications: () -> Unit,
     onOpenScanner: () -> Unit,
     onOpenRecords: () -> Unit,
@@ -111,10 +124,24 @@ fun CommandCenterScreen(
     onOpenFitness: (Int) -> Unit,
     onOpenAccountSheet: () -> Unit
 ) {
-    val haptic = LocalHapticFeedback.current
+    val colors = MaterialTheme.colorScheme
+    val semantics = MaterialTheme.semanticColors
     val budget = adaptiveSpec.animationBudget
-    val snoozedIds = remember { mutableStateMapOf<String, Boolean>() }
+    val nowMs = System.currentTimeMillis()
     var showSevenDaySheet by rememberSaveable { mutableStateOf(false) }
+    var showAllSchedule by rememberSaveable { mutableStateOf(false) }
+
+    val sortedReminders = remember(medicineState.reminders) {
+        medicineState.reminders.sortedBy { it.time }
+    }
+    val nextDue = remember(sortedReminders) {
+        sortedReminders.firstOrNull { it.enabled && !it.takenToday }
+    }
+    val visibleSchedule = if (showAllSchedule || sortedReminders.size <= 4) {
+        sortedReminders
+    } else {
+        sortedReminders.take(4)
+    }
 
     val waterRatio = if (waterState.goalMl > 0) {
         (waterState.summary.totalMl.toFloat() / waterState.goalMl.toFloat()).coerceIn(0f, 1f)
@@ -122,27 +149,18 @@ fun CommandCenterScreen(
     val stepsRatio = if (stepsState.goal > 0) {
         (stepsState.summary.totalSteps.toFloat() / stepsState.goal.toFloat()).coerceIn(0f, 1f)
     } else 0f
-    val doseRatio = if (medicineState.reminders.isNotEmpty()) {
-        (medicineState.takenTodayCount.toFloat() / medicineState.reminders.size.toFloat()).coerceIn(0f, 1f)
+    val activeRemindersCount = medicineState.reminders.count { it.enabled }
+    val doseRatio = if (activeRemindersCount > 0) {
+        (medicineState.reminders.count { it.enabled && it.takenToday }.toFloat() / activeRemindersCount.toFloat())
+            .coerceIn(0f, 1f)
     } else 0f
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(HealthColors.Background),
+            .background(colors.background),
         contentAlignment = Alignment.TopCenter
     ) {
-        // Passive Gemini-style blurred mesh glow behind the top header & active hero card
-        PassiveGeminiGlowBackdrop(
-            isPulsing = insightsState.isGeminiInsightsLoading,
-            intensity = 0.14f,
-            animationBudget = budget,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(260.dp)
-                .align(Alignment.TopCenter)
-        )
-
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -151,161 +169,195 @@ fun CommandCenterScreen(
                 .padding(horizontal = HealthSpacing.Lg, vertical = HealthSpacing.Md),
             verticalArrangement = Arrangement.spacedBy(HealthSpacing.Md)
         ) {
-            // 1. Compact Icon-First Readiness Hero Card
-            Row(
+            // Header strip: short title + 1 status pill
+            ScreenAuraHeader(
+                title = "Home",
+                actionLabel = if (isPullSyncParked) "Local" else "Synced",
+                actionAccent = if (isPullSyncParked) semantics.info else semantics.positive,
+                actionContainer = if (isPullSyncParked) semantics.infoContainer else semantics.positiveContainer,
+                actionTestTag = "home_status_pill",
+                onActionClick = onOpenAccountSheet
+            )
+
+            // Readiness focal card with real M3 Expressive CircularWavyProgressIndicator
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(HeroShape)
-                    .background(HealthColors.SurfaceLow)
-                    .passiveGeminiGlow(
-                        isPulsing = insightsState.isGeminiInsightsLoading,
-                        intensity = 0.14f,
-                        animationBudget = budget
-                    )
-                    .border(1.dp, HealthColors.OutlineVariant, HeroShape)
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(colors.surfaceContainer)
+                    .border(1.dp, colors.outlineVariant, RoundedCornerShape(28.dp))
                     .padding(HealthSpacing.Lg)
                     .testTag("dashboard_summary_card"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Md)
+                verticalArrangement = Arrangement.spacedBy(HealthSpacing.Md)
             ) {
-                IconTile40(
-                    iconRes = R.drawable.ic_nav_insights,
-                    contentDescription = "Readiness",
-                    tint = HealthColors.Primary,
-                    container = HealthColors.PrimaryContainer
-                )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Lg)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
+                    Box(
+                        modifier = Modifier.size(84.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = "Readiness",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = HealthColors.OnSurface,
-                            maxLines = 1
+                        CircularWavyProgressIndicator(
+                            progress = { (insightsState.report.readinessScore / 100f).coerceIn(0f, 1f) },
+                            color = colors.primary,
+                            trackColor = colors.surfaceContainerHighest,
+                            modifier = Modifier.fillMaxSize()
                         )
                         Text(
                             text = "${insightsState.report.readinessScore}",
                             style = KpiNumericStyle,
-                            color = HealthColors.Primary
+                            color = colors.primary
                         )
                     }
-                    LinearProgressIndicator(
-                        progress = { (insightsState.report.readinessScore / 100f).coerceIn(0f, 1f) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(5.dp)
-                            .clip(CircleShape),
-                        color = HealthColors.Primary,
-                        trackColor = HealthColors.SurfaceHighest
-                    )
-                }
-
-                Surface(
-                    shape = CircleShape,
-                    color = if (isPullSyncParked) HealthColors.CyanContainer else HealthColors.MintContainer,
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onOpenAccountSheet()
-                    },
-                    modifier = Modifier
-                        .heightIn(min = HealthSpacing.TouchTarget)
-                        .border(1.dp, HealthColors.OutlineVariant, CircleShape)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(if (isPullSyncParked) HealthColors.CyanAccent else HealthColors.MintAccent)
+                        Text(
+                            text = "Readiness score",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.onSurface
                         )
                         Text(
-                            text = if (isPullSyncParked) "Local-first" else "Synced",
+                            text = insightsState.report.statusLabel,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${insightsState.report.readinessScore}/100 today",
                             style = TabularMonoStyle,
-                            color = if (isPullSyncParked) HealthColors.CyanAccent else HealthColors.MintAccent,
-                            maxLines = 1
+                            color = colors.primary
+                        )
+                    }
+                }
+
+                // Quick actions strip (Water +250ml, Scan Strip, Sample Day)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
+                ) {
+                    ActionPill(
+                        label = "+250 ml",
+                        accent = semantics.onInfoContainer,
+                        container = semantics.infoContainer,
+                        iconVector = Icons.Filled.Add,
+                        onClick = onQuickAddWater250,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("quick_add_water_chip")
+                    )
+                    ActionPill(
+                        label = "Scan strip",
+                        accent = colors.onSecondaryContainer,
+                        container = colors.secondaryContainer,
+                        onClick = onOpenScanner,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("home_quick_scan_button")
+                    )
+                    if (waterState.summary.totalMl == 0 && stepsState.summary.totalSteps == 0) {
+                        ActionPill(
+                            label = "Sample",
+                            accent = colors.onSurface,
+                            container = colors.surfaceContainerHigh,
+                            outlined = true,
+                            onClick = onLoadSampleDay,
+                            modifier = Modifier.testTag("home_sample_day_button")
                         )
                     }
                 }
             }
 
-            // 2. Fallback-first SDUI Slot
-            SduiSlotRenderer(
-                payload = sduiState.payload,
-                animationBudget = budget,
-                onAction = onSduiAction
-            )
+            // Dynamic Remote Config SDUI slot (safe fallback-first)
+            if (sduiState.payload.components.isNotEmpty()) {
+                SduiSlotRenderer(
+                    payload = sduiState.payload,
+                    animationBudget = budget,
+                    onAction = onSduiAction
+                )
+            }
 
-            // 3. 2×2 Equal-Width & Equal-Height KPI Grid
+            // Focal Next Due Dose card (Taken / +15m / Undo)
+            if (nextDue != null) {
+                NextDueDoseCard(
+                    reminder = nextDue,
+                    nowMs = nowMs,
+                    onMarkTaken = { onToggleReminderTaken(nextDue.id) },
+                    onSnooze15m = { onSnoozeReminder15m(nextDue.id) },
+                    onOpenMeds = onOpenMedications
+                )
+            }
+
+            // 2×2 equal-height KPI grid
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Md)
             ) {
-                CommandKpiTile(
+                KpiMetricCard(
                     title = "Doses",
-                    value = "${medicineState.takenTodayCount}/${medicineState.reminders.size}",
-                    detail = "${(medicineState.activeReminderCount - medicineState.takenTodayCount).coerceAtLeast(0)} left",
-                    iconRes = R.drawable.ic_bento_reminder,
-                    accent = HealthColors.MintAccent,
-                    container = HealthColors.MintContainer,
+                    value = if (activeRemindersCount > 0) {
+                        "${medicineState.reminders.count { it.enabled && it.takenToday }}/$activeRemindersCount"
+                    } else "0",
+                    subtitle = if (medicineState.reminders.size > activeRemindersCount) {
+                        "${medicineState.reminders.size - activeRemindersCount} paused"
+                    } else "Scheduled today",
                     progress = doseRatio,
-                    animationBudget = budget,
+                    iconRes = R.drawable.ic_bento_reminder,
+                    accent = semantics.positive,
+                    container = semantics.positiveContainer,
+                    badgeShape = MaterialShapes.Pill.toShape(),
                     onClick = onOpenMedications,
                     modifier = Modifier
                         .weight(1f)
                         .testTag("kpi_tile_doses")
                 )
-                CommandKpiTile(
-                    title = "Steps",
+                KpiMetricCard(
+                    title = "Activity",
                     value = "${stepsState.summary.totalSteps}",
-                    detail = "${exerciseState.summary.totalMinutes} min",
-                    iconRes = R.drawable.ic_nav_steps,
-                    accent = HealthColors.Secondary,
-                    container = HealthColors.SecondaryContainer,
+                    subtitle = "${exerciseState.summary.totalMinutes} min active",
                     progress = stepsRatio,
-                    animationBudget = budget,
+                    iconRes = R.drawable.ic_nav_exercise,
+                    accent = colors.primary,
+                    container = colors.primaryContainer,
+                    badgeShape = MaterialShapes.SoftBurst.toShape(),
                     onClick = { onOpenFitness(1) },
                     modifier = Modifier
                         .weight(1f)
                         .testTag("kpi_tile_activity")
                 )
             }
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Md)
             ) {
-                CommandKpiTile(
-                    title = "Water",
+                KpiMetricCard(
+                    title = "Hydration",
                     value = "${waterState.summary.totalMl} ml",
-                    detail = "${SleepMath.formatHours(sleepState.summary.roundedHalfHours)}h sleep",
-                    iconRes = R.drawable.ic_nav_water,
-                    accent = HealthColors.CyanAccent,
-                    container = HealthColors.CyanContainer,
+                    subtitle = "Goal ${waterState.goalMl} ml",
                     progress = waterRatio,
-                    animationBudget = budget,
+                    iconRes = R.drawable.ic_nav_water,
+                    accent = semantics.info,
+                    container = semantics.infoContainer,
+                    badgeShape = MaterialShapes.Clover4Leaf.toShape(),
                     onClick = { onOpenFitness(0) },
                     modifier = Modifier
                         .weight(1f)
                         .testTag("kpi_tile_hydration")
                 )
-                CommandKpiTile(
+                KpiMetricCard(
                     title = "Bills",
                     value = "₹${String.format(Locale.US, "%.0f", medicineState.totalBillsInr)}",
-                    detail = "${medicineState.bills.size} saved",
+                    subtitle = "${medicineState.bills.size} saved",
+                    progress = (medicineState.bills.size / 10f).coerceIn(0f, 1f),
                     iconRes = R.drawable.ic_bento_bill,
-                    accent = HealthColors.AmberAccent,
-                    container = HealthColors.AmberContainer,
-                    progress = null,
-                    animationBudget = budget,
+                    accent = semantics.caution,
+                    container = semantics.cautionContainer,
+                    badgeShape = MaterialShapes.Cookie9Sided.toShape(),
                     onClick = onOpenRecords,
                     modifier = Modifier
                         .weight(1f)
@@ -313,151 +365,129 @@ fun CommandCenterScreen(
                 )
             }
 
-            // 4. Restored 7-Day Report Card (directly below KPI grid, clickable for full breakdown)
-            SevenDayReportCard(
+            // Interactive 7-Day Report Card + Canvas Chart
+            SevenDayInteractiveReportCard(
                 points = insightsState.sevenDayBalance,
-                animationBudget = budget,
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    showSevenDaySheet = true
-                },
-                modifier = Modifier.testTag("seven_day_report_card")
+                sleepLabel = SleepMath.formatHours(sleepState.summary.totalMinutes / 60.0),
+                onOpenBreakdownSheet = { showSevenDaySheet = true }
             )
 
-            // 5. Today Doses Action Feed (icon-first, straight rail)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Schedule",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = HealthColors.OnSurface
-                )
-                if (medicineState.reminders.isNotEmpty()) {
-                    Text(
-                        text = "${medicineState.takenTodayCount}/${medicineState.reminders.size}",
-                        style = TabularMonoStyle,
-                        color = HealthColors.OnSurfaceVariant
-                    )
-                }
-            }
-
-            val feedItems = medicineState.reminders.sortedBy { it.time }.take(4)
-            if (feedItems.isEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(HealthColors.SurfaceContainer)
-                        .border(1.dp, HealthColors.OutlineVariant, RoundedCornerShape(18.dp))
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onOpenScanner()
-                        }
-                        .padding(HealthSpacing.Lg),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Md)
-                ) {
-                    IconTile40(
-                        iconVector = Icons.Filled.DateRange,
-                        contentDescription = "No doses",
-                        tint = HealthColors.Primary,
-                        container = HealthColors.PrimaryContainer
-                    )
-                    Text(
-                        text = "No doses",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = HealthColors.OnSurface,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Surface(
-                        shape = CircleShape,
-                        color = HealthColors.SurfaceHighest
-                    ) {
-                        Text(
-                            text = "Scan",
-                            style = TabularMonoStyle,
-                            color = HealthColors.Primary,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)) {
-                    feedItems.forEach { reminder ->
-                        val isSnoozed = snoozedIds[reminder.id] == true
-                        FeedActionRow(
-                            time = reminder.time,
-                            title = reminder.medicineName,
-                            completed = reminder.takenToday,
-                            snoozed = isSnoozed,
-                            animationBudget = budget,
-                            onComplete = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                snoozedIds.remove(reminder.id)
-                                onToggleReminderTaken(reminder.id)
-                            },
-                            onSnooze = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                snoozedIds[reminder.id] = !(snoozedIds[reminder.id] ?: false)
-                            }
-                        )
-                    }
-                }
-            }
-
-            // 6. Thumb-Zone Quick Actions Toolbar
-            Row(
+            // Full Schedule card with expandable Show all toggle (no silent .take(4) hiding)
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(20.dp))
-                    .background(HealthColors.SurfaceContainer)
-                    .border(1.dp, HealthColors.OutlineVariant, RoundedCornerShape(20.dp))
-                    .padding(HealthSpacing.Sm)
-                    .testTag("command_thumb_toolbar"),
-                horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
+                    .background(colors.surfaceContainer)
+                    .border(1.dp, colors.outlineVariant, RoundedCornerShape(20.dp))
+                    .padding(HealthSpacing.Lg),
+                verticalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
             ) {
-                ThumbToolbarAction(
-                    label = "Scan",
-                    iconRes = R.drawable.ic_bento_ocr,
-                    accent = HealthColors.Primary,
-                    container = HealthColors.PrimaryContainer,
-                    onClick = onOpenScanner,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("thumb_action_scan")
-                )
-                ThumbToolbarAction(
-                    label = "+250ml",
-                    iconRes = R.drawable.ic_nav_water,
-                    accent = HealthColors.CyanAccent,
-                    container = HealthColors.CyanContainer,
-                    onClick = onQuickAddWater250,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("quick_add_water_chip")
-                )
-                ThumbToolbarAction(
-                    label = "Sample",
-                    iconRes = R.drawable.ic_nav_exercise,
-                    accent = HealthColors.MintAccent,
-                    container = HealthColors.MintContainer,
-                    onClick = onLoadSampleDay,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("load_sample_day_chip")
-                )
-                ThumbToolbarAction(
-                    label = "AI",
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Today's schedule",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.onSurface
+                    )
+                    Text(
+                        text = "${sortedReminders.size} total",
+                        style = TabularMonoStyle,
+                        color = colors.onSurfaceVariant
+                    )
+                }
+
+                if (sortedReminders.isEmpty()) {
+                    Text(
+                        text = "No medication reminders yet. Open Meds to schedule a daily dose.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = HealthSpacing.Sm)
+                    )
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(colors.surfaceContainerLow)
+                            .border(1.dp, colors.outlineVariant, RoundedCornerShape(14.dp))
+                    ) {
+                        visibleSchedule.forEachIndexed { idx, rem ->
+                            if (idx > 0) {
+                                HorizontalDivider(thickness = 1.dp, color = colors.outlineVariant)
+                            }
+                            ScheduleSummaryRow(
+                                reminder = rem,
+                                nowMs = nowMs,
+                                onToggleTaken = { onToggleReminderTaken(rem.id) },
+                                onOpenMeds = onOpenMedications
+                            )
+                        }
+                    }
+
+                    if (sortedReminders.size > 4) {
+                        TextButton(
+                            onClick = { showAllSchedule = !showAllSchedule },
+                            modifier = Modifier
+                                .align(Alignment.End)
+                                .heightIn(min = HealthSpacing.TouchTarget)
+                                .testTag("home_schedule_show_all")
+                        ) {
+                            Text(
+                                if (showAllSchedule) "Show less" else "Show all (${sortedReminders.size})"
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Direct Insights shortcut row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.surfaceContainer)
+                    .border(1.dp, colors.outlineVariant, RoundedCornerShape(16.dp))
+                    .expressivePress(role = Role.Button, onClick = onOpenAiInsights)
+                    .padding(horizontal = HealthSpacing.Lg, vertical = HealthSpacing.Md)
+                    .testTag("home_open_insights_row"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Md)
+            ) {
+                IconTile40(
                     iconRes = R.drawable.ic_nav_insights,
-                    accent = HealthColors.Tertiary,
-                    container = HealthColors.TertiaryContainer,
-                    onClick = onOpenAiInsights,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("thumb_action_ai")
+                    contentDescription = "Insights",
+                    tint = colors.onTertiaryContainer,
+                    container = colors.tertiaryContainer,
+                    shape = MaterialShapes.Sunny.toShape()
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "AI Wellness Insights",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.onSurface
+                    )
+                    Text(
+                        text = if (insightsState.geminiSummary.isNotBlank()) {
+                            insightsState.geminiSummary
+                        } else {
+                            "Review recommendations & ask questions"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = colors.onSurfaceVariant
                 )
             }
 
@@ -466,165 +496,36 @@ fun CommandCenterScreen(
     }
 
     if (showSevenDaySheet) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { showSevenDaySheet = false },
-            sheetState = sheetState,
-            containerColor = HealthColors.SurfaceLow,
-            contentColor = HealthColors.OnSurface,
-            scrimColor = HealthColors.SurfaceLowest.copy(alpha = 0.78f),
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-        ) {
-            SevenDayBreakdownSheetContent(
-                points = insightsState.sevenDayBalance,
-                onOpenFitness = { tab ->
-                    showSevenDaySheet = false
-                    onOpenFitness(tab)
-                }
-            )
-        }
+        SevenDayBreakdownSheet(
+            points = insightsState.sevenDayBalance,
+            onDismiss = { showSevenDaySheet = false }
+        )
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun CommandKpiTile(
-    title: String,
-    value: String,
-    detail: String,
-    iconRes: Int,
-    accent: Color,
-    container: Color,
-    progress: Float?,
-    animationBudget: AnimationBudget,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
+private fun NextDueDoseCard(
+    reminder: MedicineReminder,
+    nowMs: Long,
+    onMarkTaken: () -> Unit,
+    onSnooze15m: () -> Unit,
+    onOpenMeds: () -> Unit
 ) {
-    val haptic = LocalHapticFeedback.current
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val shape = RoundedCornerShape(20.dp)
+    val colors = MaterialTheme.colorScheme
+    val semantics = MaterialTheme.semanticColors
+    val isSnoozed = reminder.snoozedUntilMillis > nowMs
+    val snoozeMins = ((reminder.snoozedUntilMillis - nowMs) / 60_000L).coerceAtLeast(1L)
 
     Column(
-        modifier = modifier
-            .height(128.dp)
-            .expressivePressScale(pressed, animationBudget)
-            .clip(shape)
-            .background(HealthColors.SurfaceContainer)
-            .border(1.dp, HealthColors.OutlineVariant, shape)
-            .combinedClickable(
-                interactionSource = interaction,
-                indication = null,
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onClick()
-                }
-            )
-            .padding(HealthSpacing.Lg),
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            IconTile40(
-                iconRes = iconRes,
-                contentDescription = title,
-                tint = accent,
-                container = container
-            )
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelLarge,
-                color = HealthColors.OnSurfaceVariant,
-                maxLines = 1
-            )
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = value,
-                style = KpiNumericStyle,
-                color = HealthColors.OnSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = detail,
-                    style = TabularMonoStyle,
-                    color = HealthColors.OnSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(4.dp)
-                .clip(CircleShape)
-                .background(if (progress != null) HealthColors.SurfaceHighest else Color.Transparent)
-        ) {
-            if (progress != null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(progress.coerceIn(0f, 1f))
-                        .fillMaxHeight()
-                        .clip(CircleShape)
-                        .background(accent)
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun SevenDayReportCard(
-    points: List<DayBalancePoint>,
-    animationBudget: AnimationBudget,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val shape = RoundedCornerShape(20.dp)
-
-    val safePoints = if (points.isNotEmpty()) points.takeLast(7) else listOf(
-        DayBalancePoint("", "M", 0f, 0f, 0f, 0f),
-        DayBalancePoint("", "T", 0f, 0f, 0f, 0f),
-        DayBalancePoint("", "W", 0f, 0f, 0f, 0f),
-        DayBalancePoint("", "T", 0f, 0f, 0f, 0f),
-        DayBalancePoint("", "F", 0f, 0f, 0f, 0f),
-        DayBalancePoint("", "S", 0f, 0f, 0f, 0f),
-        DayBalancePoint("", "S", 0f, 0f, 0f, 0f)
-    )
-
-    val avgScore = (safePoints.map { point ->
-        ((point.waterRatio + point.stepsRatio + point.exerciseRatio + point.sleepRatio) / 4f).coerceIn(0f, 1f)
-    }.average() * 100.0).roundToInt().coerceIn(0, 100)
-
-    Column(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
-            .expressivePressScale(pressed, animationBudget)
-            .clip(shape)
-            .background(HealthColors.SurfaceContainer)
-            .border(1.dp, HealthColors.OutlineVariant, shape)
-            .combinedClickable(
-                interactionSource = interaction,
-                indication = null,
-                onClick = onClick
-            )
-            .padding(HealthSpacing.Lg),
-        verticalArrangement = Arrangement.spacedBy(HealthSpacing.Md)
+            .clip(RoundedCornerShape(20.dp))
+            .background(semantics.positiveContainer.copy(alpha = 0.55f))
+            .border(1.dp, semantics.positive.copy(alpha = 0.35f), RoundedCornerShape(20.dp))
+            .expressivePress(role = Role.Button, onClick = onOpenMeds)
+            .padding(HealthSpacing.Lg)
+            .testTag("home_next_due_card"),
+        verticalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -632,394 +533,519 @@ private fun SevenDayReportCard(
             horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Md)
         ) {
             IconTile40(
-                iconVector = Icons.Filled.DateRange,
-                contentDescription = "7-Day Report",
-                tint = HealthColors.Secondary,
-                container = HealthColors.SecondaryContainer
+                iconRes = R.drawable.ic_bento_reminder,
+                contentDescription = "Next due dose",
+                tint = semantics.onPositiveContainer,
+                container = semantics.positiveContainer
             )
-            Text(
-                text = "7-Day Report",
-                style = MaterialTheme.typography.titleMedium,
-                color = HealthColors.OnSurface,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Surface(
-                shape = CircleShape,
-                color = HealthColors.SurfaceHighest
-            ) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "$avgScore%",
-                    style = TabularMonoStyle.copy(fontWeight = FontWeight.Bold),
-                    color = if (avgScore >= 60) HealthColors.MintAccent else HealthColors.Primary,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                )
-            }
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = "Open breakdown",
-                tint = HealthColors.OnSurfaceVariant,
-                modifier = Modifier.size(HealthSpacing.IconSize)
-            )
-        }
-
-        // Compact 7-day adherence/activity bars
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(64.dp),
-            horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm),
-            verticalAlignment = Alignment.Bottom
-        ) {
-            safePoints.forEachIndexed { idx, point ->
-                val dayAvg = ((point.waterRatio + point.stepsRatio + point.exerciseRatio + point.sleepRatio) / 4f)
-                    .coerceIn(0f, 1f)
-                val isToday = idx == safePoints.lastIndex
-                val barColor = when {
-                    dayAvg >= 0.7f -> HealthColors.MintAccent
-                    dayAvg >= 0.4f -> HealthColors.Primary
-                    dayAvg > 0f -> HealthColors.Secondary
-                    else -> HealthColors.OutlineVariant
-                }
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(HealthColors.SurfaceHigh),
-                        contentAlignment = Alignment.BottomCenter
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .fillMaxHeight(dayAvg.coerceAtLeast(if (dayAvg > 0f) 0.14f else 0.06f))
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(barColor)
-                        )
-                    }
-                    Text(
-                        text = point.dayLabel.take(1).uppercase(Locale.ROOT),
-                        style = TabularMonoStyle,
-                        color = if (isToday) HealthColors.OnSurface else HealthColors.OnSurfaceVariant,
-                        fontWeight = if (isToday) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SevenDayBreakdownSheetContent(
-    points: List<DayBalancePoint>,
-    onOpenFitness: (Int) -> Unit
-) {
-    val activeDays = points.count { it.activePillars > 0 }
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = HealthSpacing.Lg)
-            .padding(bottom = HealthSpacing.Xxl)
-            .testTag("seven_day_breakdown_sheet"),
-        verticalArrangement = Arrangement.spacedBy(HealthSpacing.Md)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = "7-Day Report",
-                style = MaterialTheme.typography.titleLarge,
-                color = HealthColors.OnSurface
-            )
-            Surface(
-                shape = CircleShape,
-                color = HealthColors.SurfaceHighest
-            ) {
-                Text(
-                    text = "$activeDays/7 days",
+                    text = if (isSnoozed) "Snoozed · ${snoozeMins}m left" else "Next due · ${reminder.time}",
                     style = TabularMonoStyle,
-                    color = HealthColors.MintAccent,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    color = semantics.onPositiveContainer
                 )
-            }
-        }
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(HealthColors.SurfaceContainer)
-                .border(1.dp, HealthColors.OutlineVariant, RoundedCornerShape(18.dp))
-        ) {
-            val rows = points.takeLast(7).reversed()
-            if (rows.isEmpty()) {
                 Text(
-                    text = "No logs",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = HealthColors.OnSurfaceVariant,
-                    modifier = Modifier.padding(HealthSpacing.Lg)
+                    text = reminder.medicineName,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-            } else {
-                rows.forEachIndexed { idx, point ->
-                    val pct = (((point.waterRatio + point.stepsRatio + point.exerciseRatio + point.sleepRatio) / 4f) * 100f)
-                        .roundToInt()
-                        .coerceIn(0, 100)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = HealthSpacing.Lg, vertical = HealthSpacing.Md),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Md)
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(HealthSpacing.IconContainerSize)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(HealthColors.SurfaceHigh)
-                        ) {
-                            Text(
-                                text = point.dayLabel.take(3),
-                                style = TabularMonoStyle,
-                                color = HealthColors.OnSurface
-                            )
-                        }
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = "${point.activePillars}/4 pillars",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = HealthColors.OnSurface
-                                )
-                                Text(
-                                    text = "$pct%",
-                                    style = TabularMonoStyle,
-                                    color = if (pct >= 60) HealthColors.MintAccent else HealthColors.Primary
-                                )
-                            }
-                            LinearProgressIndicator(
-                                progress = { pct / 100f },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(4.dp)
-                                    .clip(CircleShape),
-                                color = if (pct >= 60) HealthColors.MintAccent else HealthColors.Primary,
-                                trackColor = HealthColors.SurfaceHighest
-                            )
-                        }
-                    }
-                    if (idx < rows.lastIndex) {
-                        HorizontalDivider(color = HealthColors.OutlineVariant)
-                    }
-                }
+                Text(
+                    text = "${reminder.dosage} · ${reminder.scheduleNote}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
-
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
         ) {
-            ThumbToolbarAction("Water", R.drawable.ic_nav_water, HealthColors.CyanAccent, HealthColors.CyanContainer, { onOpenFitness(0) }, Modifier.weight(1f))
-            ThumbToolbarAction("Steps", R.drawable.ic_nav_steps, HealthColors.Secondary, HealthColors.SecondaryContainer, { onOpenFitness(1) }, Modifier.weight(1f))
-            ThumbToolbarAction("Move", R.drawable.ic_nav_exercise, HealthColors.MintAccent, HealthColors.MintContainer, { onOpenFitness(2) }, Modifier.weight(1f))
-            ThumbToolbarAction("Sleep", R.drawable.ic_nav_sleep, HealthColors.Tertiary, HealthColors.TertiaryContainer, { onOpenFitness(3) }, Modifier.weight(1f))
+            ActionPill(
+                label = "Taken",
+                accent = semantics.onPositiveContainer,
+                container = semantics.positiveContainer,
+                iconVector = Icons.Filled.Check,
+                onClick = onMarkTaken,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("home_next_due_taken")
+            )
+            ActionPill(
+                label = "+15m",
+                accent = semantics.onCautionContainer,
+                container = semantics.cautionContainer,
+                iconVector = Icons.Filled.Refresh,
+                onClick = onSnooze15m,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("home_next_due_snooze")
+            )
         }
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FeedActionRow(
-    time: String,
-    title: String,
-    completed: Boolean,
-    snoozed: Boolean,
-    animationBudget: AnimationBudget,
-    onComplete: () -> Unit,
-    onSnooze: () -> Unit
+private fun ScheduleSummaryRow(
+    reminder: MedicineReminder,
+    nowMs: Long,
+    onToggleTaken: () -> Unit,
+    onOpenMeds: () -> Unit
 ) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val shape = RoundedCornerShape(18.dp)
+    val colors = MaterialTheme.colorScheme
+    val semantics = MaterialTheme.semanticColors
+    val isSnoozed = reminder.enabled && !reminder.takenToday && reminder.snoozedUntilMillis > nowMs
+    val statusLabel = when {
+        !reminder.enabled -> "Paused"
+        reminder.takenToday -> "Taken"
+        isSnoozed -> "Snoozed"
+        else -> reminder.time
+    }
+    val statusColor = when {
+        !reminder.enabled -> colors.onSurfaceVariant
+        reminder.takenToday -> semantics.positive
+        isSnoozed -> semantics.caution
+        else -> colors.primary
+    }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .expressivePressScale(pressed, animationBudget)
-            .clip(shape)
-            .background(if (completed) HealthColors.SurfaceLow else HealthColors.SurfaceContainer)
-            .border(
-                1.dp,
-                if (snoozed) HealthColors.AmberAccent.copy(alpha = 0.45f) else HealthColors.OutlineVariant,
-                shape
-            )
-            .combinedClickable(
-                interactionSource = interaction,
-                indication = null,
-                onClick = onComplete,
-                onLongClick = onSnooze
-            )
-            .padding(HealthSpacing.Lg),
+            .heightIn(min = 52.dp)
+            .expressivePress(role = Role.Button, onClick = onOpenMeds)
+            .padding(horizontal = HealthSpacing.Md, vertical = HealthSpacing.Sm),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Md)
     ) {
-        IconTile40(
-            iconRes = R.drawable.ic_bento_reminder,
-            contentDescription = title,
-            tint = when {
-                completed -> HealthColors.MintAccent
-                snoozed -> HealthColors.AmberAccent
-                else -> HealthColors.Primary
-            },
-            container = when {
-                completed -> HealthColors.MintContainer
-                snoozed -> HealthColors.AmberContainer
-                else -> HealthColors.PrimaryContainer
-            }
+        Text(
+            text = reminder.time,
+            style = TabularMonoStyle,
+            color = colors.onSurfaceVariant
         )
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                color = if (completed) HealthColors.OnSurfaceVariant else HealthColors.OnSurface,
+                text = reminder.medicineName,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = colors.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = if (snoozed) "$time · Snoozed" else time,
-                style = TabularMonoStyle,
-                color = if (snoozed) HealthColors.AmberAccent else HealthColors.OnSurfaceVariant,
-                maxLines = 1
+                text = reminder.dosage,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
         Surface(
-            shape = CircleShape,
-            color = if (snoozed) HealthColors.AmberContainer else HealthColors.SurfaceHigh,
-            onClick = onSnooze,
-            modifier = Modifier.heightIn(min = HealthSpacing.TouchTarget)
-        ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.padding(horizontal = 12.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Refresh,
-                    contentDescription = "Snooze",
-                    tint = if (snoozed) HealthColors.AmberAccent else HealthColors.OnSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
+            shape = RoundedCornerShape(10.dp),
+            color = statusColor.copy(alpha = 0.14f),
+            modifier = Modifier
+                .heightIn(min = HealthSpacing.TouchTarget)
+                .expressivePress(
+                    enabled = reminder.enabled,
+                    role = Role.Button,
+                    onClick = onToggleTaken
                 )
-            }
-        }
-        Surface(
-            shape = CircleShape,
-            color = if (completed) HealthColors.MintContainer else HealthColors.SurfaceHighest,
-            onClick = onComplete,
-            modifier = Modifier.heightIn(min = HealthSpacing.TouchTarget)
         ) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier.padding(horizontal = 12.dp)
             ) {
-                Icon(
-                    imageVector = if (completed) Icons.Filled.Check else Icons.Filled.Add,
-                    contentDescription = if (completed) "Taken" else "Take",
-                    tint = if (completed) HealthColors.MintAccent else HealthColors.Primary,
-                    modifier = Modifier.size(18.dp)
+                Text(
+                    text = if (reminder.takenToday) "Undo" else statusLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = statusColor,
+                    maxLines = 1
                 )
             }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun IconTile40(
-    iconRes: Int? = null,
-    iconVector: androidx.compose.ui.graphics.vector.ImageVector? = null,
-    contentDescription: String?,
-    tint: Color,
-    container: Color,
-    modifier: Modifier = Modifier
-) {
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier
-            .size(HealthSpacing.IconContainerSize)
-            .clip(RoundedCornerShape(12.dp))
-            .background(container)
-    ) {
-        if (iconRes != null) {
-            Icon(
-                painter = painterResource(iconRes),
-                contentDescription = contentDescription,
-                tint = tint,
-                modifier = Modifier.size(HealthSpacing.IconSize)
-            )
-        } else if (iconVector != null) {
-            Icon(
-                imageVector = iconVector,
-                contentDescription = contentDescription,
-                tint = tint,
-                modifier = Modifier.size(HealthSpacing.IconSize)
-            )
-        }
-    }
-}
-
-@Composable
-private fun ThumbToolbarAction(
-    label: String,
+private fun KpiMetricCard(
+    title: String,
+    value: String,
+    subtitle: String,
+    progress: Float,
     iconRes: Int,
     accent: Color,
     container: Color,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    badgeShape: Shape = MaterialShapes.Cookie9Sided.toShape()
 ) {
-    val haptic = LocalHapticFeedback.current
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = container,
-        onClick = {
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            onClick()
-        },
-        modifier = modifier.heightIn(min = HealthSpacing.TouchTarget)
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier = modifier
+            .heightIn(min = 132.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(colors.surfaceContainer)
+            .border(1.dp, colors.outlineVariant, RoundedCornerShape(24.dp))
+            .expressivePress(role = Role.Button, onClick = onClick)
+            .padding(HealthSpacing.Lg),
+        verticalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
     ) {
-        Column(
-            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
         ) {
-            Icon(
-                painter = painterResource(iconRes),
-                contentDescription = label,
+            IconTile40(
+                iconRes = iconRes,
+                contentDescription = title,
                 tint = accent,
-                modifier = Modifier.size(HealthSpacing.IconSize)
+                container = container,
+                shape = badgeShape
             )
             Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = HealthColors.OnSurface,
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
+        Text(
+            text = value,
+            style = KpiNumericStyle,
+            color = colors.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        LinearWavyProgressIndicator(
+            progress = { progress.coerceIn(0f, 1f) },
+            color = accent,
+            trackColor = colors.surfaceContainerHighest,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun SevenDayInteractiveReportCard(
+    points: List<DayBalancePoint>,
+    sleepLabel: String,
+    onOpenBreakdownSheet: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val semantics = MaterialTheme.semanticColors
+    val view = LocalView.current
+    val hapticsEnabled = LocalHapticsEnabled.current
+
+    var selectedIdx by rememberIntSelection(points.lastIndex.coerceAtLeast(0), points.size)
+    val selected = points.getOrNull(selectedIdx)
+    val averagePillars = remember(points) {
+        if (points.isEmpty()) 0f else points.map { it.activePillars }.average().toFloat()
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(colors.surfaceContainer)
+            .border(1.dp, colors.outlineVariant, RoundedCornerShape(20.dp))
+            .padding(HealthSpacing.Lg),
+        verticalArrangement = Arrangement.spacedBy(HealthSpacing.Md)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = HealthSpacing.TouchTarget)
+                .clip(RoundedCornerShape(12.dp))
+                .expressivePress(role = Role.Button, onClick = onOpenBreakdownSheet)
+                .padding(horizontal = 4.dp)
+                .testTag("seven_day_report_card"),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.DateRange,
+                    contentDescription = null,
+                    tint = colors.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = "7-day balance",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.onSurface
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = String.format(Locale.US, "%.1f/4 avg · %s", averagePillars, sleepLabel),
+                    style = TabularMonoStyle,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = "Open 7-day breakdown",
+                    tint = colors.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        if (points.isNotEmpty()) {
+            // Interactive Canvas bar chart with crisp outlineVariant gridlines
+            val barColor = colors.primary
+            val selectedColor = semantics.positive
+            val trackColor = colors.surfaceContainerHighest
+            val gridColor = colors.outlineVariant
+
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(104.dp)
+                    .semantics {
+                        contentDescription = "Interactive 7-day wellness balance chart. Tap a bar to inspect that day."
+                    }
+                    .pointerInput(points) {
+                        detectTapGestures { offset ->
+                            val count = points.size.coerceAtLeast(1)
+                            val slotW = size.width.toFloat() / count
+                            val idx = (offset.x / slotW).toInt().coerceIn(0, count - 1)
+                            selectedIdx = idx
+                            HealthHaptics.selectionTick(view, hapticsEnabled)
+                        }
+                    }
+                    .testTag("seven_day_canvas_chart")
+            ) {
+                val w = size.width
+                val h = size.height
+                val topPad = 6.dp.toPx()
+                val bottomPad = 6.dp.toPx()
+                val chartH = (h - topPad - bottomPad).coerceAtLeast(1f)
+
+                // Hairline reference lines (50% and 100%)
+                listOf(0f, 0.5f, 1f).forEach { frac ->
+                    val y = topPad + chartH * (1f - frac)
+                    drawLine(
+                        color = gridColor,
+                        start = Offset(0f, y),
+                        end = Offset(w, y),
+                        strokeWidth = 1.dp.toPx()
+                    )
+                }
+
+                val slotW = w / points.size
+                val barW = (slotW * 0.52f).coerceAtMost(32.dp.toPx())
+                points.forEachIndexed { idx, point ->
+                    val avg = ((point.waterRatio + point.stepsRatio + point.exerciseRatio + point.sleepRatio) / 4f)
+                        .coerceIn(0.05f, 1f)
+                    val cx = slotW * idx + slotW / 2f
+                    val left = cx - barW / 2f
+                    drawRoundRect(
+                        color = trackColor,
+                        topLeft = Offset(left, topPad),
+                        size = Size(barW, chartH),
+                        cornerRadius = CornerRadius(6.dp.toPx())
+                    )
+                    val filledH = chartH * avg
+                    drawRoundRect(
+                        color = if (idx == selectedIdx) selectedColor else barColor.copy(alpha = 0.72f),
+                        topLeft = Offset(left, topPad + chartH - filledH),
+                        size = Size(barW, filledH),
+                        cornerRadius = CornerRadius(6.dp.toPx())
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                points.forEachIndexed { idx, p ->
+                    Text(
+                        text = p.dayLabel.take(3),
+                        style = TabularMonoStyle,
+                        fontWeight = if (idx == selectedIdx) FontWeight.Bold else FontWeight.Normal,
+                        color = if (idx == selectedIdx) semantics.positive else colors.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 2.dp)
+                    )
+                }
+            }
+
+            if (selected != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.surfaceContainerLow)
+                        .border(1.dp, colors.outlineVariant, RoundedCornerShape(12.dp))
+                        .padding(horizontal = HealthSpacing.Md, vertical = HealthSpacing.Sm),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = selected.dayLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.onSurface
+                    )
+                    Text(
+                        text = "W ${(selected.waterRatio * 100).roundToInt()}% · S ${(selected.stepsRatio * 100).roundToInt()}% · E ${(selected.exerciseRatio * 100).roundToInt()}% · Sl ${(selected.sleepRatio * 100).roundToInt()}%",
+                        style = TabularMonoStyle,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        } else {
+            Text(
+                text = "Log hydration, steps, exercise, or sleep to populate your 7-day balance chart.",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun rememberIntSelection(defaultIndex: Int, size: Int) = rememberSaveable(size) {
+    mutableIntStateOf(defaultIndex)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SevenDayBreakdownSheet(
+    points: List<DayBalancePoint>,
+    onDismiss: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val semantics = MaterialTheme.semanticColors
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = colors.surfaceContainerLow,
+        contentColor = colors.onSurface,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = HealthSpacing.Lg)
+                .padding(bottom = HealthSpacing.Xxl)
+                .testTag("seven_day_breakdown_sheet"),
+            verticalArrangement = Arrangement.spacedBy(HealthSpacing.Md)
+        ) {
+            Text(
+                text = "7-day breakdown",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = colors.onSurface
+            )
+
+            if (points.isEmpty()) {
+                Text(
+                    text = "No daily wellness points recorded yet.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(colors.surfaceContainer)
+                        .border(1.dp, colors.outlineVariant, RoundedCornerShape(16.dp))
+                ) {
+                    points.forEachIndexed { idx, p ->
+                        if (idx > 0) {
+                            HorizontalDivider(thickness = 1.dp, color = colors.outlineVariant)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = HealthSpacing.Lg, vertical = HealthSpacing.Md),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text(
+                                    text = p.dayLabel,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.onSurface
+                                )
+                                Text(
+                                    text = p.dateKey,
+                                    style = TabularMonoStyle,
+                                    color = colors.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                text = "${p.activePillars}/4 pillars",
+                                style = TabularMonoStyle,
+                                color = if (p.activePillars >= 3) semantics.positive else colors.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .heightIn(min = HealthSpacing.TouchTarget)
+            ) {
+                Text("Close")
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun IconTile40(
+    iconRes: Int,
+    contentDescription: String,
+    tint: Color,
+    container: Color,
+    modifier: Modifier = Modifier,
+    shape: Shape = MaterialShapes.Cookie9Sided.toShape()
+) {
+    Box(
+        modifier = modifier
+            .size(HealthSpacing.IconContainerSize)
+            .clip(shape)
+            .background(container),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(22.dp)
+        )
     }
 }

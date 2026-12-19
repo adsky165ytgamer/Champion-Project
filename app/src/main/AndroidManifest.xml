@@ -59,6 +59,15 @@
             </intent-filter>
         </receiver>
 
+        <!-- Actionable medication reminder actions (daily alarm, boot re-arm, Mark Taken / Snooze 15m) -->
+        <receiver
+            android:name=".reminder.MedicineReminderReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
         <service
             android:name=".sync.SyncNudgeMessagingService"
             android:exported="false">

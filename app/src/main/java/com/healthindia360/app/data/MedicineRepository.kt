@@ -73,7 +73,8 @@ class MedicineRepository(context: Context) {
                     time = o.optString("time", "08:00"),
                     scheduleNote = o.optString("scheduleNote", "Daily"),
                     enabled = o.optBoolean("enabled", true),
-                    takenToday = o.optBoolean("takenToday", false)
+                    takenToday = o.optBoolean("takenToday", false),
+                    snoozedUntilMillis = o.optLong("snoozedUntilMillis", 0L)
                 )
             }
         }.getOrDefault(emptyList())
@@ -85,6 +86,26 @@ class MedicineRepository(context: Context) {
         saveReminders(list)
     }
 
+    fun updateReminder(
+        id: String,
+        medicineName: String,
+        dosage: String,
+        time: String,
+        scheduleNote: String
+    ) {
+        val updated = getReminders().map { r ->
+            if (r.id == id) {
+                r.copy(
+                    medicineName = medicineName.trim(),
+                    dosage = dosage.ifBlank { r.dosage }.trim(),
+                    time = time.ifBlank { r.time },
+                    scheduleNote = scheduleNote.ifBlank { r.scheduleNote }.trim()
+                )
+            } else r
+        }
+        saveReminders(updated)
+    }
+
     fun toggleReminderEnabled(id: String) {
         val updated = getReminders().map { r ->
             if (r.id == id) r.copy(enabled = !r.enabled) else r
@@ -92,11 +113,47 @@ class MedicineRepository(context: Context) {
         saveReminders(updated)
     }
 
-    fun toggleReminderTaken(id: String) {
+    fun markReminderTaken(id: String, taken: Boolean) {
         val updated = getReminders().map { r ->
-            if (r.id == id) r.copy(takenToday = !r.takenToday) else r
+            if (r.id == id) {
+                r.copy(
+                    takenToday = taken,
+                    snoozedUntilMillis = if (taken) 0L else r.snoozedUntilMillis
+                )
+            } else r
         }
         saveReminders(updated)
+    }
+
+    fun toggleReminderTaken(id: String) {
+        val updated = getReminders().map { r ->
+            if (r.id == id) {
+                val nextTaken = !r.takenToday
+                r.copy(
+                    takenToday = nextTaken,
+                    snoozedUntilMillis = if (nextTaken) 0L else r.snoozedUntilMillis
+                )
+            } else r
+        }
+        saveReminders(updated)
+    }
+
+    fun snoozeReminder(
+        id: String,
+        minutes: Int = 15,
+        nowMillis: Long = System.currentTimeMillis()
+    ): MedicineReminder? {
+        var target: MedicineReminder? = null
+        val updated = getReminders().map { r ->
+            if (r.id == id) {
+                r.copy(
+                    takenToday = false,
+                    snoozedUntilMillis = nowMillis + (minutes * 60_000L)
+                ).also { target = it }
+            } else r
+        }
+        saveReminders(updated)
+        return target
     }
 
     fun removeReminder(id: String) {
@@ -115,6 +172,7 @@ class MedicineRepository(context: Context) {
                     put("scheduleNote", r.scheduleNote)
                     put("enabled", r.enabled)
                     put("takenToday", r.takenToday)
+                    put("snoozedUntilMillis", r.snoozedUntilMillis)
                 }
             )
         }

@@ -5,13 +5,12 @@
         <item name="postSplashScreenTheme">@style/Theme.HealthIndia360</item>
     </style>
 
-    <style name="Theme.HealthIndia360" parent="android:Theme.Material.NoActionBar">
+    <style name="Theme.HealthIndia360" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/window_background</item>
         <item name="android:colorBackground">@color/window_background</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
-        <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar">false</item>
-        <item name="android:forceDarkAllowed">false</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
 </resources>

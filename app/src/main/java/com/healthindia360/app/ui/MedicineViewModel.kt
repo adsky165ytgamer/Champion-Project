@@ -185,41 +185,106 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
         scheduleNote: String
     ) {
         if (medicineName.isBlank()) return
+        val app = getApplication<Application>()
         viewModelScope.launch {
+            val reminder = MedicineReminder(
+                id = "rem_${UUID.randomUUID().toString().take(8)}",
+                medicineName = medicineName.trim(),
+                dosage = dosage.ifBlank { "1 tablet" }.trim(),
+                time = time.ifBlank { "08:30" },
+                scheduleNote = scheduleNote.ifBlank { "After food" }.trim(),
+                enabled = true,
+                takenToday = false
+            )
             withContext(Dispatchers.IO) {
-                repo.addReminder(
-                    MedicineReminder(
-                        id = "rem_${UUID.randomUUID().toString().take(8)}",
-                        medicineName = medicineName.trim(),
-                        dosage = dosage.ifBlank { "1 tablet" }.trim(),
-                        time = time.ifBlank { "08:30" },
-                        scheduleNote = scheduleNote.ifBlank { "After food" }.trim(),
-                        enabled = true,
-                        takenToday = false
-                    )
-                )
+                repo.addReminder(reminder)
+            }
+            com.healthindia360.app.reminder.MedicineReminders.scheduleDaily(app, reminder)
+            refresh()
+        }
+    }
+
+    fun updateReminder(
+        id: String,
+        medicineName: String,
+        dosage: String,
+        time: String,
+        scheduleNote: String
+    ) {
+        if (medicineName.isBlank()) return
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val updated = withContext(Dispatchers.IO) {
+                repo.updateReminder(id, medicineName, dosage, time, scheduleNote)
+                repo.getReminders().firstOrNull { it.id == id }
+            }
+            if (updated != null) {
+                com.healthindia360.app.reminder.MedicineReminders.scheduleDaily(app, updated)
             }
             refresh()
         }
     }
 
     fun toggleReminder(id: String) {
+        val app = getApplication<Application>()
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { repo.toggleReminderEnabled(id) }
+            val updated = withContext(Dispatchers.IO) {
+                repo.toggleReminderEnabled(id)
+                repo.getReminders().firstOrNull { it.id == id }
+            }
+            if (updated != null) {
+                if (updated.enabled) {
+                    com.healthindia360.app.reminder.MedicineReminders.scheduleDaily(app, updated)
+                } else {
+                    com.healthindia360.app.reminder.MedicineReminders.cancel(app, updated.id)
+                }
+            }
+            refresh()
+        }
+    }
+
+    fun markReminderTaken(id: String, taken: Boolean) {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { repo.markReminderTaken(id, taken) }
+            if (taken) {
+                com.healthindia360.app.reminder.MedicineReminders.cancelNotification(app, id)
+            }
             refresh()
         }
     }
 
     fun toggleReminderTaken(id: String) {
+        val app = getApplication<Application>()
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { repo.toggleReminderTaken(id) }
+            val nowTaken = withContext(Dispatchers.IO) {
+                repo.toggleReminderTaken(id)
+                repo.getReminders().firstOrNull { it.id == id }?.takenToday == true
+            }
+            if (nowTaken) {
+                com.healthindia360.app.reminder.MedicineReminders.cancelNotification(app, id)
+            }
+            refresh()
+        }
+    }
+
+    fun snoozeReminder(id: String, minutes: Int = 15) {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val updated = withContext(Dispatchers.IO) { repo.snoozeReminder(id, minutes) }
+            com.healthindia360.app.reminder.MedicineReminders.cancelNotification(app, id)
+            if (updated != null) {
+                com.healthindia360.app.reminder.MedicineReminders.scheduleSnooze(app, updated, minutes)
+            }
             refresh()
         }
     }
 
     fun removeReminder(id: String) {
+        val app = getApplication<Application>()
         viewModelScope.launch {
             withContext(Dispatchers.IO) { repo.removeReminder(id) }
+            com.healthindia360.app.reminder.MedicineReminders.cancel(app, id)
             refresh()
         }
     }
@@ -280,9 +345,56 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
         }.getOrNull()
     }
 
+    fun exportLocalBackupJson(): String {
+        val currentBills = repo.getBills()
+        val currentReminders = repo.getReminders()
+        val billsArr = org.json.JSONArray()
+        currentBills.forEach { b ->
+            billsArr.put(
+                org.json.JSONObject().apply {
+                    put("id", b.id)
+                    put("title", b.title)
+                    put("pharmacyName", b.pharmacyName)
+                    put("amountInr", b.amountInr)
+                    put("date", b.date)
+                    put("category", b.category)
+                }
+            )
+        }
+        val remArr = org.json.JSONArray()
+        currentReminders.forEach { r ->
+            remArr.put(
+                org.json.JSONObject().apply {
+                    put("id", r.id)
+                    put("medicineName", r.medicineName)
+                    put("dosage", r.dosage)
+                    put("time", r.time)
+                    put("scheduleNote", r.scheduleNote)
+                    put("enabled", r.enabled)
+                    put("takenToday", r.takenToday)
+                    put("snoozedUntilMillis", r.snoozedUntilMillis)
+                }
+            )
+        }
+        return org.json.JSONObject().apply {
+            put("app", "Health India 360")
+            put("schemaVersion", 1)
+            put("exportedAtMillis", System.currentTimeMillis())
+            put("exportedDate", TimeUtil.todayStr())
+            put("bills", billsArr)
+            put("reminders", remArr)
+        }.toString(2)
+    }
+
     fun resetMedicineDemoData() {
+        val app = getApplication<Application>()
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { repo.resetDemoData() }
+            val ids = withContext(Dispatchers.IO) {
+                val existingIds = repo.getReminders().map { it.id }
+                repo.resetDemoData()
+                existingIds
+            }
+            com.healthindia360.app.reminder.MedicineReminders.cancelAll(app, ids)
             refresh()
         }
     }

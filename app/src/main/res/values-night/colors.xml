@@ -1,4 +1,5 @@
 <resources>
-    <color name="window_background">#101418</color>
+    <color name="ic_launcher_background">#0E1117</color>
+    <color name="window_background">#0E1117</color>
+    <color name="surface_container_lowest">#090B0F</color>
 </resources>
-

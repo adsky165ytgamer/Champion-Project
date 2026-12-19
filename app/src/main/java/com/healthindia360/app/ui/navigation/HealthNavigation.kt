@@ -3,16 +3,11 @@ package com.healthindia360.app.ui.navigation
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,46 +30,54 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.healthindia360.app.R
-import com.healthindia360.app.ui.theme.AppMotion
-import com.healthindia360.app.ui.theme.HealthColors
+import com.healthindia360.app.ui.theme.HealthHaptics
 import com.healthindia360.app.ui.theme.HealthSpacing
-import com.healthindia360.app.ui.theme.LocalHealthMotionScheme
-import com.healthindia360.app.ui.theme.expressivePressScale
+import com.healthindia360.app.ui.theme.LocalHapticsEnabled
+import com.healthindia360.app.ui.theme.expressivePress
+import com.healthindia360.app.ui.theme.semanticColors
 import com.projectdown.stack.optimizer.AnimationBudget
 import kotlinx.serialization.Serializable
 
 /**
- * Navigation 3-style type-safe destination keys for Health India 360.
+ * Type-safe destination keys for Health India 360.
  * Kept strictly in the `:app` layer outside Project Down modules.
  */
 @Serializable
 sealed interface HealthNavKey {
+    val routeId: String
     val label: String
     val shortLabel: String
-    val iconRes: Int
+    val iconRes: Int?
 
     @Serializable
     data object CommandCenter : HealthNavKey {
+        override val routeId = "home"
         override val label = "Home"
         override val shortLabel = "Home"
         override val iconRes = R.drawable.ic_bento_home
@@ -82,6 +85,7 @@ sealed interface HealthNavKey {
 
     @Serializable
     data object Medications : HealthNavKey {
+        override val routeId = "meds"
         override val label = "Medications"
         override val shortLabel = "Meds"
         override val iconRes = R.drawable.ic_bento_reminder
@@ -89,6 +93,7 @@ sealed interface HealthNavKey {
 
     @Serializable
     data object Records : HealthNavKey {
+        override val routeId = "bills"
         override val label = "Bills"
         override val shortLabel = "Bills"
         override val iconRes = R.drawable.ic_bento_bill
@@ -96,13 +101,24 @@ sealed interface HealthNavKey {
 
     @Serializable
     data object AiInsights : HealthNavKey {
-        override val label = "AI"
-        override val shortLabel = "AI"
+        override val routeId = "ai"
+        override val label = "Insights"
+        override val shortLabel = "Insights"
         override val iconRes = R.drawable.ic_nav_insights
     }
 
     @Serializable
+    data object System : HealthNavKey {
+        override val routeId = "system"
+        override val label = "Account"
+        override val shortLabel = "Account"
+        override val iconRes = null
+    }
+
+    @Serializable
     data class Fitness(val subTab: Int = 0) : HealthNavKey {
+        override val routeId: String
+            get() = "fitness"
         override val label: String
             get() = when (subTab) {
                 0 -> "Water"
@@ -111,7 +127,7 @@ sealed interface HealthNavKey {
                 else -> "Sleep"
             }
         override val shortLabel: String
-            get() = "Fitness"
+            get() = "Health"
         override val iconRes: Int
             get() = R.drawable.ic_nav_exercise
     }
@@ -123,32 +139,191 @@ sealed interface HealthNavKey {
             Records,
             AiInsights
         )
+
+        val allLauncherDestinations: List<HealthNavKey> = listOf(
+            CommandCenter,
+            Medications,
+            Records,
+            AiInsights,
+            Fitness(0),
+            System
+        )
+
+        fun fromRouteId(id: String): HealthNavKey? = when (id) {
+            "home" -> CommandCenter
+            "meds" -> Medications
+            "bills" -> Records
+            "ai" -> AiInsights
+            "system" -> System
+            "fitness" -> Fitness(0)
+            else -> null
+        }
     }
 }
 
-val HealthNavKey.accent: Color
-    get() = when (this) {
-        HealthNavKey.CommandCenter -> HealthColors.Primary
-        HealthNavKey.Medications -> HealthColors.MintAccent
-        HealthNavKey.Records -> HealthColors.AmberAccent
-        HealthNavKey.AiInsights -> HealthColors.Tertiary
-        is HealthNavKey.Fitness -> HealthColors.CyanAccent
-    }
+@Composable
+internal fun HealthNavKey.themedAccent(): Color = when (this) {
+    HealthNavKey.CommandCenter -> MaterialTheme.colorScheme.primary
+    HealthNavKey.Medications -> MaterialTheme.semanticColors.positive
+    HealthNavKey.Records -> MaterialTheme.semanticColors.caution
+    HealthNavKey.AiInsights -> MaterialTheme.colorScheme.tertiary
+    HealthNavKey.System -> MaterialTheme.colorScheme.secondary
+    is HealthNavKey.Fitness -> MaterialTheme.semanticColors.info
+}
 
-val HealthNavKey.accentContainer: Color
-    get() = when (this) {
-        HealthNavKey.CommandCenter -> HealthColors.PrimaryContainer
-        HealthNavKey.Medications -> HealthColors.MintContainer
-        HealthNavKey.Records -> HealthColors.AmberContainer
-        HealthNavKey.AiInsights -> HealthColors.TertiaryContainer
-        is HealthNavKey.Fitness -> HealthColors.CyanContainer
+@Composable
+internal fun HealthNavKey.themedContainer(): Color = when (this) {
+    HealthNavKey.CommandCenter -> MaterialTheme.colorScheme.primaryContainer
+    HealthNavKey.Medications -> MaterialTheme.semanticColors.positiveContainer
+    HealthNavKey.Records -> MaterialTheme.semanticColors.cautionContainer
+    HealthNavKey.AiInsights -> MaterialTheme.colorScheme.tertiaryContainer
+    HealthNavKey.System -> MaterialTheme.colorScheme.secondaryContainer
+    is HealthNavKey.Fitness -> MaterialTheme.semanticColors.infoContainer
+}
+
+@Composable
+internal fun HealthNavIcon(
+    destination: HealthNavKey,
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    val iconRes = destination.iconRes
+    if (iconRes != null) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = destination.shortLabel,
+            tint = tint,
+            modifier = modifier
+        )
+    } else {
+        Icon(
+            imageVector = Icons.Outlined.Settings,
+            contentDescription = destination.shortLabel,
+            tint = tint,
+            modifier = modifier
+        )
     }
+}
 
 /**
- * Collapsible/expandable Navigation Rail sidebar (`80.dp` ↔ `248.dp`) on solid tonal `#151922`.
- * Driven by M3 Expressive spatial spring physics and haptic feedback.
+ * Authentic Material 3 Expressive [HorizontalFloatingToolbar] paired with a companion
+ * [FloatingToolbarDefaults.VibrantFloatingActionButton] for compact screens.
+ * Wrapped cleanly inside a bottom bar slot so `Scaffold` reserves exact space above it.
  */
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun HealthNavigationBar(
+    currentKey: HealthNavKey,
+    onNavigate: (HealthNavKey) -> Unit,
+    onLongPressRoute: (HealthNavKey) -> Unit = {},
+    onOpenAllApps: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val colors = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val view = LocalView.current
+    val hapticsEnabled = LocalHapticsEnabled.current
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .padding(horizontal = HealthSpacing.Md, vertical = 10.dp)
+            .testTag("command_thumb_toolbar"),
+        contentAlignment = Alignment.Center
+    ) {
+        HorizontalFloatingToolbar(
+            expanded = true,
+            colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
+            expandedShadowElevation = 6.dp,
+            collapsedShadowElevation = 6.dp,
+            modifier = Modifier.height(FloatingToolbarDefaults.ContainerSize),
+            floatingActionButton = {
+                FloatingToolbarDefaults.VibrantFloatingActionButton(
+                    onClick = {
+                        HealthHaptics.selectionTick(view, hapticsEnabled)
+                        onOpenAllApps()
+                    },
+                    containerColor = colors.tertiaryContainer,
+                    contentColor = colors.onTertiaryContainer,
+                    modifier = Modifier.testTag("toolbar_apps_fab")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Menu,
+                        contentDescription = "All workspaces",
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            },
+            content = {
+                HealthNavKey.primaryDestinations.forEach { dest ->
+                    val selected = currentKey::class == dest::class
+                    val tag = when (dest) {
+                        HealthNavKey.CommandCenter -> "nav_tab_home"
+                        HealthNavKey.Medications -> "nav_tab_meds"
+                        HealthNavKey.Records -> "nav_tab_bills"
+                        HealthNavKey.AiInsights -> "thumb_action_ai"
+                        else -> "nav_tab_${dest.routeId}"
+                    }
+                    val pillBg by animateColorAsState(
+                        targetValue = if (selected) colors.primary else Color.Transparent,
+                        animationSpec = motion.fastEffectsSpec(),
+                        label = "floatingToolbarPillBg"
+                    )
+                    val tint by animateColorAsState(
+                        targetValue = if (selected) colors.onPrimary else colors.onPrimaryContainer,
+                        animationSpec = motion.fastEffectsSpec(),
+                        label = "floatingToolbarTint"
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = pillBg,
+                        modifier = Modifier
+                            .heightIn(min = HealthSpacing.TouchTarget)
+                            .clip(CircleShape)
+                            .expressivePress(
+                                role = Role.Tab,
+                                onLongClick = { onLongPressRoute(dest) },
+                                onClick = { onNavigate(dest) }
+                            )
+                            .testTag(tag)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(
+                                horizontal = if (selected) 14.dp else 12.dp,
+                                vertical = 10.dp
+                            )
+                        ) {
+                            HealthNavIcon(
+                                destination = dest,
+                                tint = tint,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            AnimatedVisibility(visible = selected) {
+                                Text(
+                                    text = dest.shortLabel,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = tint,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        )
+    }
+}
+
+/**
+ * Collapsible/expandable Material 3 Expressive Navigation Rail (`80.dp` ↔ `248.dp`)
+ * driven by official [MaterialTheme.motionScheme] springs and [MaterialShapes.Cookie9Sided].
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun CollapsibleExpressiveSidebar(
     currentKey: HealthNavKey,
@@ -156,16 +331,17 @@ fun CollapsibleExpressiveSidebar(
     animationBudget: AnimationBudget,
     onToggleExpanded: () -> Unit,
     onNavigate: (HealthNavKey) -> Unit,
+    onLongPressRoute: (HealthNavKey) -> Unit,
     onOpenAccountSheet: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val haptic = LocalHapticFeedback.current
-    val motion = LocalHealthMotionScheme.current
+    val colors = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
     val targetWidth = if (expanded) HealthSpacing.SidebarExpandedWidth else HealthSpacing.SidebarCollapsedWidth
     val width by animateDpAsState(
         targetValue = targetWidth,
-        animationSpec = if (animationBudget == AnimationBudget.NONE) snap() else motion.sidebarWidthSpring(),
-        label = "expressiveSidebarWidth"
+        animationSpec = if (animationBudget == AnimationBudget.NONE) snap() else motion.defaultSpatialSpec(),
+        label = "adaptiveRailWidth"
     )
 
     Row(modifier = modifier.fillMaxHeight()) {
@@ -173,140 +349,134 @@ fun CollapsibleExpressiveSidebar(
             modifier = Modifier
                 .width(width)
                 .fillMaxHeight()
-                .background(HealthColors.SurfaceContainer)
+                .background(colors.surfaceContainerLow)
                 .statusBarsPadding()
                 .windowInsetsPadding(WindowInsets.navigationBars)
                 .padding(horizontal = HealthSpacing.Md, vertical = HealthSpacing.Lg),
             verticalArrangement = Arrangement.spacedBy(HealthSpacing.Sm),
             horizontalAlignment = if (expanded) Alignment.Start else Alignment.CenterHorizontally
         ) {
-            // Brand / collapse handle
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = HealthSpacing.TouchTarget)
-                    .clip(RoundedCornerShape(12.dp))
-                    .combinedClickable(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onToggleExpanded()
-                        },
-                        onLongClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onToggleExpanded()
-                        }
-                    )
-                    .padding(horizontal = HealthSpacing.Xs)
-                    .testTag("sidebar_toggle_button"),
+                    .heightIn(min = HealthSpacing.TouchTarget),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = if (expanded) Arrangement.SpaceBetween else Arrangement.Center
             ) {
                 if (expanded) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
+                        horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm),
+                        modifier = Modifier.weight(1f)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(HealthSpacing.IconContainerSize)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(HealthColors.SurfaceHighest),
+                                .size(38.dp)
+                                .clip(MaterialShapes.Cookie9Sided.toShape())
+                                .background(colors.primaryContainer),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = "H",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = HealthColors.Primary
+                                color = colors.onPrimaryContainer
                             )
                         }
                         Text(
                             text = "Health 360",
                             style = MaterialTheme.typography.titleSmall,
-                            color = HealthColors.OnSurface,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
-                Icon(
-                    imageVector = if (expanded) {
-                        Icons.AutoMirrored.Filled.KeyboardArrowLeft
-                    } else {
-                        Icons.AutoMirrored.Filled.KeyboardArrowRight
-                    },
-                    contentDescription = if (expanded) "Collapse rail" else "Expand rail",
-                    tint = HealthColors.OnSurfaceVariant,
-                    modifier = Modifier.size(HealthSpacing.IconSize)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(HealthSpacing.TouchTarget)
+                        .clip(CircleShape)
+                        .background(colors.surfaceContainerHigh)
+                        .expressivePress(
+                            animationBudget = animationBudget,
+                            role = Role.Button,
+                            onClick = onToggleExpanded
+                        )
+                        .testTag("sidebar_toggle_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (expanded) {
+                            Icons.AutoMirrored.Filled.KeyboardArrowLeft
+                        } else {
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight
+                        },
+                        contentDescription = if (expanded) "Collapse navigation" else "Expand navigation",
+                        tint = colors.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
 
-            Spacer(modifier = Modifier.height(HealthSpacing.Sm))
+            Spacer(modifier = Modifier.height(HealthSpacing.Xs))
 
             val railItems = HealthNavKey.primaryDestinations + HealthNavKey.Fitness(0)
             railItems.forEach { dest ->
-                val selected = (dest::class == currentKey::class)
+                val selected = currentKey::class == dest::class
                 SidebarNavItem(
                     destination = dest,
                     selected = selected,
                     expanded = expanded,
                     animationBudget = animationBudget,
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onNavigate(dest)
-                    },
-                    onLongClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onToggleExpanded()
-                    }
+                    onClick = { onNavigate(dest) },
+                    onLongClick = { onLongPressRoute(dest) }
                 )
             }
 
             Spacer(modifier = Modifier.weight(1f))
 
-            // Account trigger
-            val accInteraction = remember { MutableInteractionSource() }
-            val accPressed by accInteraction.collectIsPressedAsState()
+            HorizontalDivider(thickness = 1.dp, color = colors.outlineVariant)
+            Spacer(modifier = Modifier.height(HealthSpacing.Xs))
+
+            val accountSelected = currentKey is HealthNavKey.System
+            val accountBg by animateColorAsState(
+                targetValue = if (accountSelected) colors.secondaryContainer else Color.Transparent,
+                animationSpec = motion.fastEffectsSpec(),
+                label = "railAccountBg"
+            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = HealthSpacing.TouchTarget)
-                    .expressivePressScale(accPressed, animationBudget, AppMotion.PRESS_SCALE_TARGET)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(HealthColors.SurfaceHigh)
-                    .border(1.dp, HealthColors.OutlineVariant, RoundedCornerShape(14.dp))
-                    .combinedClickable(
-                        interactionSource = accInteraction,
-                        indication = null,
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onOpenAccountSheet()
-                        }
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(accountBg)
+                    .expressivePress(
+                        animationBudget = animationBudget,
+                        role = Role.Button,
+                        onLongClick = { onLongPressRoute(HealthNavKey.System) },
+                        onClick = onOpenAccountSheet
                     )
-                    .padding(horizontal = HealthSpacing.Xs, vertical = HealthSpacing.Xs)
-                    .testTag("sidebar_account_button"),
+                    .padding(horizontal = if (expanded) HealthSpacing.Md else 0.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = if (expanded) Arrangement.spacedBy(HealthSpacing.Sm) else Arrangement.Center
+                horizontalArrangement = if (expanded) Arrangement.spacedBy(HealthSpacing.Md) else Arrangement.Center
             ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(HealthSpacing.IconContainerSize)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(HealthColors.SurfaceHighest)
+                Icon(
+                    imageVector = Icons.Filled.AccountCircle,
+                    contentDescription = "Account & System",
+                    tint = if (accountSelected) colors.onSecondaryContainer else colors.onSurfaceVariant,
+                    modifier = Modifier.size(HealthSpacing.IconSize)
+                )
+                AnimatedVisibility(
+                    visible = expanded,
+                    enter = fadeIn(motion.defaultEffectsSpec()),
+                    exit = fadeOut(motion.defaultEffectsSpec())
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.AccountCircle,
-                        contentDescription = "Account",
-                        tint = HealthColors.Primary,
-                        modifier = Modifier.size(HealthSpacing.IconSize)
-                    )
-                }
-                AnimatedVisibility(visible = expanded, enter = fadeIn(), exit = fadeOut()) {
                     Text(
                         text = "Account",
                         style = MaterialTheme.typography.labelLarge,
-                        color = HealthColors.OnSurface,
+                        fontWeight = if (accountSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (accountSelected) colors.onSecondaryContainer else colors.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -317,12 +487,11 @@ fun CollapsibleExpressiveSidebar(
             modifier = Modifier
                 .width(1.dp)
                 .fillMaxHeight()
-                .background(HealthColors.OutlineVariant)
+                .background(colors.outlineVariant)
         )
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SidebarNavItem(
     destination: HealthNavKey,
@@ -332,159 +501,54 @@ private fun SidebarNavItem(
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val pillColor by animateColorAsState(
-        targetValue = if (selected) HealthColors.SurfaceHighest else Color.Transparent,
-        animationSpec = if (animationBudget == AnimationBudget.NONE) snap() else AppMotion.fastSpatialSpec(),
-        label = "railIndicatorColor"
+    val colors = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val bg by animateColorAsState(
+        targetValue = if (selected) colors.secondaryContainer else Color.Transparent,
+        animationSpec = if (animationBudget == AnimationBudget.NONE) snap() else motion.fastEffectsSpec(),
+        label = "railItemBg"
     )
     val iconTint by animateColorAsState(
-        targetValue = if (selected) HealthColors.OnSurface else HealthColors.OnSurfaceVariant,
-        animationSpec = if (animationBudget == AnimationBudget.NONE) snap() else AppMotion.fastSpatialSpec(),
-        label = "railIconTint"
+        targetValue = if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant,
+        animationSpec = if (animationBudget == AnimationBudget.NONE) snap() else motion.fastEffectsSpec(),
+        label = "railItemTint"
     )
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = HealthSpacing.TouchTarget)
-            .expressivePressScale(pressed, animationBudget, AppMotion.PRESS_SCALE_TARGET)
-            .clip(CircleShape)
-            .background(pillColor)
-            .combinedClickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick,
-                onLongClick = onLongClick
+            .clip(RoundedCornerShape(16.dp))
+            .background(bg)
+            .expressivePress(
+                animationBudget = animationBudget,
+                role = Role.Tab,
+                onLongClick = onLongClick,
+                onClick = onClick
             )
-            .padding(horizontal = if (expanded) HealthSpacing.Md else 0.dp, vertical = 10.dp)
-            .testTag("nav_rail_${destination.shortLabel.lowercase()}"),
+            .padding(horizontal = if (expanded) HealthSpacing.Md else 0.dp)
+            .testTag("sidebar_item_${destination.routeId}"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = if (expanded) Arrangement.spacedBy(HealthSpacing.Md) else Arrangement.Center
     ) {
-        Icon(
-            painter = painterResource(destination.iconRes),
-            contentDescription = destination.shortLabel,
+        HealthNavIcon(
+            destination = destination,
             tint = iconTint,
             modifier = Modifier.size(HealthSpacing.IconSize)
         )
-        AnimatedVisibility(visible = expanded, enter = fadeIn(), exit = fadeOut()) {
+        AnimatedVisibility(
+            visible = expanded,
+            enter = fadeIn(motion.defaultEffectsSpec()),
+            exit = fadeOut(motion.defaultEffectsSpec())
+        ) {
             Text(
                 text = destination.shortLabel,
                 style = MaterialTheme.typography.labelLarge,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = iconTint,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (selected) colors.onSecondaryContainer else colors.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-        }
-    }
-}
-
-/**
- * True Material 3 Expressive Android Bottom Navigation Bar.
- * Solid tonal `#151922` container, `#222938` 1dp top border, animated `#242B3A` pill
- * active indicator (`64.dp × 32.dp`), exact `24.dp` glyphs, short 1-word labels
- * (`Home`, `Meds`, `Bills`, `AI`), `fastSpatialSpec()` indicator & `0.94f` press-scale,
- * and haptic feedback on tap.
- */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-fun FloatingExpressiveBottomDock(
-    currentKey: HealthNavKey,
-    animationBudget: AnimationBudget,
-    onNavigate: (HealthNavKey) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val haptic = LocalHapticFeedback.current
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(HealthColors.SurfaceContainer)
-    ) {
-        HorizontalDivider(thickness = 1.dp, color = HealthColors.OutlineVariant)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .heightIn(min = 80.dp)
-                .padding(horizontal = HealthSpacing.Lg, vertical = HealthSpacing.Sm),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            HealthNavKey.primaryDestinations.forEach { dest ->
-                val selected = (dest::class == currentKey::class)
-                val interaction = remember { MutableInteractionSource() }
-                val pressed by interaction.collectIsPressedAsState()
-
-                val indicatorWidth by animateDpAsState(
-                    targetValue = if (selected) 64.dp else 32.dp,
-                    animationSpec = if (animationBudget == AnimationBudget.NONE) snap() else AppMotion.fastSpatialSpec(),
-                    label = "m3NavPillWidth"
-                )
-                val indicatorScale by animateFloatAsState(
-                    targetValue = if (selected) 1f else 0.72f,
-                    animationSpec = if (animationBudget == AnimationBudget.NONE) snap() else AppMotion.fastSpatialSpec(),
-                    label = "m3NavPillScale"
-                )
-                val indicatorColor by animateColorAsState(
-                    targetValue = if (selected) HealthColors.SurfaceHighest else Color.Transparent,
-                    animationSpec = if (animationBudget == AnimationBudget.NONE) snap() else AppMotion.fastSpatialSpec(),
-                    label = "m3NavPillColor"
-                )
-                val contentTint by animateColorAsState(
-                    targetValue = if (selected) HealthColors.OnSurface else HealthColors.OnSurfaceVariant,
-                    animationSpec = if (animationBudget == AnimationBudget.NONE) snap() else AppMotion.fastSpatialSpec(),
-                    label = "m3NavContentTint"
-                )
-
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = HealthSpacing.TouchTarget)
-                        .expressivePressScale(pressed, animationBudget, AppMotion.PRESS_SCALE_TARGET)
-                        .combinedClickable(
-                            interactionSource = interaction,
-                            indication = null,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onNavigate(dest)
-                            }
-                        )
-                        .testTag("nav_tab_${dest.shortLabel.lowercase()}"),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(indicatorWidth)
-                            .height(32.dp)
-                            .graphicsLayer {
-                                scaleX = indicatorScale
-                                scaleY = indicatorScale
-                            }
-                            .clip(CircleShape)
-                            .background(indicatorColor),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            painter = painterResource(dest.iconRes),
-                            contentDescription = dest.shortLabel,
-                            tint = contentTint,
-                            modifier = Modifier.size(HealthSpacing.IconSize)
-                        )
-                    }
-                    Text(
-                        text = dest.shortLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        color = contentTint,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
         }
     }
 }
