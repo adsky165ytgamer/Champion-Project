@@ -95,12 +95,16 @@ import com.healthindia360.app.ui.workspaces.AiChatInsightsWorkspace
 import com.healthindia360.app.ui.workspaces.CommandCenterScreen
 import com.healthindia360.app.ui.workspaces.MedicationsWorkspace
 import com.healthindia360.app.ui.workspaces.RecordsAndBillsWorkspace
+import com.healthindia360.app.supercore.SuperCoreClient
 import com.projectdown.stack.adaptive.AdaptiveUiSpec
 import com.projectdown.stack.adaptive.DownAdaptiveNavigationContainer
 import com.projectdown.stack.adaptive.DownAdaptiveRoot
 import com.projectdown.stack.optimizer.AnimationBudget
 
 class MainActivity : ComponentActivity() {
+    private val superCoreClient by lazy {
+        SuperCoreClient(applicationContext)
+    }
     private val waterViewModel: WaterTrackerViewModel by viewModels()
     private val stepsViewModel: StepsViewModel by viewModels()
     private val exerciseViewModel: ExerciseViewModel by viewModels()
@@ -177,6 +181,16 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        superCoreClient.start()
+    }
+
+    override fun onStop() {
+        superCoreClient.stop()
+        super.onStop()
     }
 
     override fun onResume() {

@@ -16,6 +16,14 @@ val resolvedAbiFilters = when (configuredAbiMode) {
     "universal" -> listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
     else -> error("Invalid down.abi='$configuredAbiMode'")
 }
+val suiteKeystoreFile = findProperty("suiteKeystoreFile")?.toString()
+    ?: System.getenv("SUITE_KEYSTORE_FILE")
+val suiteKeystorePassword = findProperty("suiteKeystorePassword")?.toString()
+    ?: System.getenv("SUITE_KEYSTORE_PASSWORD")
+val suiteKeyAlias = findProperty("suiteKeyAlias")?.toString()
+    ?: System.getenv("SUITE_KEY_ALIAS")
+val suiteKeyPassword = findProperty("suiteKeyPassword")?.toString()
+    ?: System.getenv("SUITE_KEY_PASSWORD")
 
 android {
     namespace = "com.healthindia360.app"
@@ -25,8 +33,8 @@ android {
         applicationId = "com.healthindia360.app"
         minSdk = 26
         targetSdk = configuredTargetSdk
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1.0"
 
         // Chaquopy: bundle Python 3.11 inside the APK for the target ABIs
         ndk {
@@ -43,10 +51,10 @@ android {
             keyPassword = "android"
         }
         create("healthindia360") {
-            storeFile = file("keystore/healthindia360.jks")
-            storePassword = "healthindia360"
-            keyAlias = "healthindia360"
-            keyPassword = "healthindia360"
+            storeFile = file(suiteKeystoreFile ?: "keystore/healthindia360.jks")
+            storePassword = suiteKeystorePassword ?: "healthindia360"
+            keyAlias = suiteKeyAlias ?: "healthindia360"
+            keyPassword = suiteKeyPassword ?: "healthindia360"
         }
     }
 
@@ -72,6 +80,7 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        aidl = true
     }
     // Lint vital runs during release assembly but is a heavy task that exceeds
     // the sandbox's metaspace cap. It does not affect the produced APK, so skip

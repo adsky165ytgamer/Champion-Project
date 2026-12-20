@@ -148,3 +148,7 @@ The following optimizations remain active:
   permission. Manual entry is the reliable primary flow.
 - All data is stored locally in **SharedPreferences (JSON)** — no network required.
 - The embedded Python layer mirrors every tracker operation for desktop-testability.
+
+## SuperCore updates
+
+Health India 360 integrates with the installed SuperCore service through the documented AIDL client contract. SuperCore owns GitHub metadata fetching, APK staging, update prompts, and installation; Health India 360 only registers its repository and observes status callbacks. See [`SUPERCORE_INTEGRATION.md`](SUPERCORE_INTEGRATION.md) and [`supercore_app_update_metadata.json`](supercore_app_update_metadata.json).
