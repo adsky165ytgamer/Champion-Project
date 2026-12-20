@@ -4,6 +4,7 @@
 build/
 **/build/
 local.properties
+app/keystore/
 *.iml
 .idea/
 
