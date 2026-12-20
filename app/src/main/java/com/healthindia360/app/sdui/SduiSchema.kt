@@ -101,12 +101,12 @@ object SduiDefaults {
                 id = "default_ai_strip",
                 type = SduiComponentType.INSIGHT_CALLOUT.key,
                 props = SduiProps(
-                    title = "Local Vault",
-                    subtitle = "",
-                    badge = "LOCAL",
+                    title = "Wellness Insights",
+                    subtitle = "Daily readiness & health coach",
+                    badge = "",
                     tone = SduiTone.CYAN.key,
-                    icon = "shield",
-                    ctaLabel = "AI"
+                    icon = "insights",
+                    ctaLabel = "Open"
                 ),
                 actionId = SduiActionId.OPEN_AI_INSIGHTS.key
             )

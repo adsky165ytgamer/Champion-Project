@@ -3,6 +3,7 @@ package com.healthindia360.app.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.healthindia360.app.HealthIndia360App
 import com.healthindia360.app.cache.ViewCache
 import com.healthindia360.app.data.SleepDailySummary
 import com.healthindia360.app.data.SleepDefaults
@@ -13,6 +14,7 @@ import com.healthindia360.app.data.TimeUtil
 import com.healthindia360.app.python.InsightsBridge
 import com.healthindia360.app.python.SleepBridge
 import com.healthindia360.app.reminder.SleepReminders
+import com.healthindia360.app.sync.HealthSyncManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -51,6 +53,9 @@ class SleepViewModel(app: Application) : AndroidViewModel(app) {
 
     private var refreshJob: Job? = null
 
+    private fun syncManager(): HealthSyncManager? =
+        (getApplication<Application>() as? HealthIndia360App)?.syncManager
+
     init { refresh() }
 
     fun refresh() {
@@ -86,15 +91,19 @@ class SleepViewModel(app: Application) : AndroidViewModel(app) {
         note: String = ""
     ) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
+            val savedId = withContext(Dispatchers.IO) {
                 val entry = SleepBridge.buildEntry(
                     null, TimeUtil.todayStr(), bedtime, wakeTime, quality, type, note, System.currentTimeMillis()
-                ) ?: return@withContext
+                ) ?: return@withContext null
                 repo.addEntry(entry)
                 afterMutation()
+                entry.id
             }
-            _state.update { it.copy(lastDeleted = null) }
-            refresh()
+            if (savedId != null) {
+                _state.update { it.copy(lastDeleted = null) }
+                refresh()
+                syncManager()?.notifyLocalMutation(namespace = "sleep", mutatedIds = listOf(savedId))
+            }
         }
     }
 
@@ -116,18 +125,21 @@ class SleepViewModel(app: Application) : AndroidViewModel(app) {
             }
             _state.update { it.copy(lastDeleted = removed) }
             refresh()
+            syncManager()?.notifyLocalMutation(namespace = "sleep", deletedIds = listOf(id))
         }
     }
 
     fun undoRemove() {
         val entry = _state.value.lastDeleted ?: return
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
+            val restoredId = withContext(Dispatchers.IO) {
                 repo.addEntry(entry.copy(updatedAtEpochMs = System.currentTimeMillis()))
                 afterMutation()
+                entry.id
             }
             _state.update { it.copy(lastDeleted = null) }
             refresh()
+            syncManager()?.notifyLocalMutation(namespace = "sleep", mutatedIds = listOf(restoredId))
         }
     }
 
@@ -142,6 +154,7 @@ class SleepViewModel(app: Application) : AndroidViewModel(app) {
                 invalidateCaches()
             }
             refresh()
+            syncManager()?.notifyLocalMutation(goalsChanged = true)
         }
     }
 
@@ -152,6 +165,7 @@ class SleepViewModel(app: Application) : AndroidViewModel(app) {
                 if (enabled) SleepReminders.schedule(getApplication()) else SleepReminders.cancel(getApplication())
             }
             refresh()
+            syncManager()?.notifyLocalMutation(goalsChanged = true)
         }
     }
 

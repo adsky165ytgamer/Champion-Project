@@ -4,9 +4,11 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
@@ -142,7 +144,12 @@ fun ExerciseTypeSelector(
     onSelected: (com.healthindia360.app.data.ExerciseType) -> Unit
 ) {
     val types = com.healthindia360.app.data.ExerciseType.entries
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
         types.forEach { t ->
             FilterChip(
                 selected = current == t,
@@ -167,13 +174,18 @@ fun IntensitySelector(
         com.healthindia360.app.data.Intensity.MODERATE to "Moderate",
         com.healthindia360.app.data.Intensity.HIGH to "High"
     )
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
         options.forEach { (value, label) ->
             FilterChip(
                 selected = current == value,
                 onClick = { onSelected(value) },
                 label = { Text(label) },
-                modifier = Modifier.height(44.dp)
+                modifier = Modifier.height(48.dp)
             )
         }
     }
@@ -195,13 +207,18 @@ fun FocusSelector(
         com.healthindia360.app.data.Focus.CARDIO to "Cardio",
         com.healthindia360.app.data.Focus.FLEXIBILITY to "Flexibility"
     )
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
         options.forEach { (value, label) ->
             FilterChip(
                 selected = current == value,
                 onClick = { onSelected(value) },
                 label = { Text(label) },
-                modifier = Modifier.height(44.dp)
+                modifier = Modifier.height(48.dp)
             )
         }
     }
@@ -294,7 +311,7 @@ fun RoutineCard(
                 }
                 IconButton(
                     onClick = onDelete,
-                    modifier = Modifier.size(40.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(Icons.Filled.Delete, contentDescription = "Delete routine",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
@@ -317,7 +334,7 @@ fun RoutineCard(
             }
             Button(
                 onClick = onRun,
-                modifier = Modifier.height(44.dp),
+                modifier = Modifier.height(48.dp),
                 shape = RoundedCornerShape(20.dp)
             ) {
                 Text("Run routine")

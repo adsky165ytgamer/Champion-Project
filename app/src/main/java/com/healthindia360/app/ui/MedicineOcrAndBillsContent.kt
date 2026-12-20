@@ -86,7 +86,7 @@ fun OcrStripScanSection(
     val photoPickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        vm.handlePickedImage(uri != null)
+        vm.handlePickedImage(uri)
     }
 
     Column(
@@ -150,7 +150,7 @@ fun OcrStripScanSection(
                                 photoPickerLauncher.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                 )
-                            }.onFailure { vm.handlePickedImage(false) }
+                            }.onFailure { vm.handlePickedImage(null) }
                         },
                         modifier = Modifier
                             .weight(1f)

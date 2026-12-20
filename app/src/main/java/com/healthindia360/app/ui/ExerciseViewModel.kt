@@ -3,6 +3,7 @@ package com.healthindia360.app.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.healthindia360.app.HealthIndia360App
 import com.healthindia360.app.cache.ViewCache
 import com.healthindia360.app.data.ExerciseEntry
 import com.healthindia360.app.data.ExerciseRoutine
@@ -15,6 +16,7 @@ import com.healthindia360.app.data.TimeUtil
 import com.healthindia360.app.data.HydrationPoint
 import com.healthindia360.app.python.ExerciseBridge
 import com.healthindia360.app.python.InsightsBridge
+import com.healthindia360.app.sync.HealthSyncManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -50,6 +52,9 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
 
     private var refreshJob: Job? = null
 
+    private fun syncManager(): HealthSyncManager? =
+        (getApplication<Application>() as? HealthIndia360App)?.syncManager
+
     init { refresh() }
 
     fun refresh() {
@@ -84,7 +89,7 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
     ) {
         if (minutes <= 0) return
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
+            val addedId = withContext(Dispatchers.IO) {
                 val id = UUID.randomUUID().toString()
                 val date = TimeUtil.todayStr()
                 val time = TimeUtil.nowTime()
@@ -94,15 +99,17 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
                 repo.addEntry(entry)
                 ViewCache.clear()
                 InsightsBridge.clearPythonCache()
+                id
             }
             refresh()
+            syncManager()?.notifyLocalMutation(namespace = "exercise", mutatedIds = listOf(addedId))
         }
     }
 
     /** Run a saved routine: log a session derived from the routine, marking hydration. */
     fun runRoutine(routine: ExerciseRoutine) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
+            val addedId = withContext(Dispatchers.IO) {
                 val id = UUID.randomUUID().toString()
                 val date = TimeUtil.todayStr()
                 val time = TimeUtil.nowTime()
@@ -117,8 +124,10 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
                 repo.addEntry(entry)
                 ViewCache.clear()
                 InsightsBridge.clearPythonCache()
+                id
             }
             refresh()
+            syncManager()?.notifyLocalMutation(namespace = "exercise", mutatedIds = listOf(addedId))
         }
     }
 
@@ -132,7 +141,7 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
     ) {
         if (targetMinutes <= 0 || name.isBlank()) return
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
+            val addedId = withContext(Dispatchers.IO) {
                 val id = "rt_" + UUID.randomUUID().toString().take(8)
                 val date = TimeUtil.todayStr()
                 val routine = ExerciseBridge.createRoutine(
@@ -141,8 +150,10 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
                 repo.addRoutine(routine)
                 ViewCache.clear()
                 InsightsBridge.clearPythonCache()
+                id
             }
             refresh()
+            syncManager()?.notifyLocalMutation(namespace = "routine", mutatedIds = listOf(addedId))
         }
     }
 
@@ -154,6 +165,7 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
                 InsightsBridge.clearPythonCache()
             }
             refresh()
+            syncManager()?.notifyLocalMutation(namespace = "exercise", deletedIds = listOf(id))
         }
     }
 
@@ -165,17 +177,24 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
                 InsightsBridge.clearPythonCache()
             }
             refresh()
+            syncManager()?.notifyLocalMutation(namespace = "routine", deletedIds = listOf(id))
         }
     }
 
     fun resetToday() {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
+            val removedIds = withContext(Dispatchers.IO) {
+                val today = TimeUtil.todayStr()
+                val todaysIds = repo.getEntries().filter { it.date == today }.map { it.id }
                 repo.resetToday()
                 ViewCache.clear()
                 InsightsBridge.clearPythonCache()
+                todaysIds
             }
             refresh()
+            if (removedIds.isNotEmpty()) {
+                syncManager()?.notifyLocalMutation(namespace = "exercise", deletedIds = removedIds)
+            }
         }
     }
 }

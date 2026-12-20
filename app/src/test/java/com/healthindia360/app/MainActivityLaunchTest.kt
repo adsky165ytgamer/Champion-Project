@@ -47,6 +47,7 @@ class MainActivityLaunchTest {
         )
 
         // 1. Command Center cold start renders offline defaults, KPI 2x2 grid, 7-Day Report Card & M3 Floating Toolbar
+        composeRule.onNodeWithTag("home_status_pill", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("dashboard_summary_card").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("kpi_tile_doses").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("kpi_tile_activity").performScrollTo().assertIsDisplayed()
@@ -104,28 +105,17 @@ class MainActivityLaunchTest {
         composeRule.onNodeWithTag("nav_tab_meds").assertIsDisplayed()
         composeRule.onNodeWithTag("nav_tab_bills").assertIsDisplayed()
 
-        // 5. Open Account & System sheet and verify Backup, GZIP size, Haptics toggle & SDUI fallback badge
+        // 5. Open Account & System sheet and verify Sync, Backup, Health tiles, clean status & Haptics toggle
         composeRule.onNodeWithTag("top_open_cloud_sync").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("account_tile_sync").assertIsDisplayed()
         composeRule.onNodeWithTag("account_tile_backup").assertIsDisplayed()
         composeRule.onNodeWithTag("account_tile_health").assertIsDisplayed()
-        composeRule.onNodeWithTag("account_cloud_gzip_size").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("account_toggle_haptics").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("account_sdui_test_fallback_button")
-            .performScrollTo()
-            .performSemanticsAction(SemanticsActions.OnClick)
-        composeRule.waitForIdle()
-        composeRule.waitUntil(timeoutMillis = 3_000L) {
-            composeRule.activity.let { act ->
-                (act.application as HealthIndia360App).sduiRepository.state.value.diagnostics.source ==
-                    com.healthindia360.app.sdui.SduiSource.FALLBACK_AFTER_INVALID
-            }
-        }
-        composeRule.onNodeWithTag("account_sdui_source_badge", useUnmergedTree = true)
+        composeRule.onNodeWithTag("account_sync_status_text")
             .performScrollTo()
             .assertIsDisplayed()
-            .assertTextEquals("Fallback (Invalid RC)")
+            .assertTextEquals("Local only")
+        composeRule.onNodeWithTag("account_toggle_haptics").performScrollTo().assertIsDisplayed()
     }
 
     @Test

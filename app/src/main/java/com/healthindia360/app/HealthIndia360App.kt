@@ -61,7 +61,8 @@ class HealthIndia360App : Application() {
             transport = FirebaseSyncTransport(
                 appContext = this,
                 databaseId = getString(R.string.firestore_database_id)
-            )
+            ),
+            downOptimizer = if (::downOptimizer.isInitialized) downOptimizer else null
         )
     }
 
@@ -94,6 +95,9 @@ class HealthIndia360App : Application() {
         super.onTrimMemory(level)
         if (::downOptimizer.isInitialized) {
             downOptimizer.pressureMonitor.reportMemoryTrim(level)
+            if (downOptimizer.pressureMonitor.state.value.shouldEvictIdleAssets) {
+                downOptimizer.snapshotStreamer.teardown()
+            }
         }
     }
 
@@ -102,6 +106,7 @@ class HealthIndia360App : Application() {
         if (::downOptimizer.isInitialized) {
             @Suppress("DEPRECATION")
             downOptimizer.pressureMonitor.reportMemoryTrim(ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL)
+            downOptimizer.snapshotStreamer.teardown()
         }
     }
 }

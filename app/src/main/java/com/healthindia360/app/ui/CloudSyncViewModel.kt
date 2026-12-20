@@ -248,6 +248,7 @@ class CloudSyncViewModel(application: Application) : AndroidViewModel(applicatio
     fun setAutoSyncEnabled(enabled: Boolean) = syncManager.setAutoSyncEnabled(enabled)
     fun setWifiOnlyEnabled(enabled: Boolean) = syncManager.setWifiOnlyEnabled(enabled)
     fun setFcmNudgeEnabled(enabled: Boolean) = syncManager.setFcmNudgeEnabled(enabled)
+    fun resetSyncStateKeepLocalData() = syncManager.resetSyncStateKeepLocalData()
     fun dismissAuthFeedback() = authFeedback.clear()
 
     private companion object {

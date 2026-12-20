@@ -12,10 +12,8 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Source
 import com.google.firebase.storage.FirebaseStorage
 import com.google.firebase.storage.StorageException
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
-import java.util.zip.GZIPInputStream
-import java.util.zip.GZIPOutputStream
+import com.projectdown.stack.core.DownOutboxState
+import com.projectdown.stack.optimizer.DownSnapshotStreamer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.tasks.await
@@ -60,6 +58,7 @@ data class SyncMenuUiState(
     val autoSyncEnabled: Boolean = true,
     val wifiOnlyEnabled: Boolean = false,
     val fcmNudgeEnabled: Boolean = true,
+    val outboxState: DownOutboxState = DownOutboxState.PAUSED_PULL,
     val errorMessage: String? = null
 )
 
@@ -207,7 +206,8 @@ class FirebaseSyncTransport(
                 } catch (_: Throwable) {
                 }
             }
-            val source = if (attempt == 0) Source.DEFAULT else Source.SERVER
+            // Always hit SERVER when syncing online so cross-device updates are never masked by stale local cache.
+            val source = Source.SERVER
             try {
                 return docRef.get(source).await()
             } catch (e: CancellationException) {
@@ -273,14 +273,13 @@ class FirebaseSyncTransport(
         )
     }
 
-    private fun isStorageBucketUnprovisioned(error: Throwable): Boolean {
+    private fun isStorageFallbackable(error: Throwable): Boolean {
         val storageEx = generateSequence(error) { it.cause }
             .filterIsInstance<StorageException>()
-            .firstOrNull() ?: return false
-        return storageEx.errorCode == StorageException.ERROR_BUCKET_NOT_FOUND ||
-            storageEx.errorCode == StorageException.ERROR_PROJECT_NOT_FOUND ||
-            storageEx.httpResultCode == 404 ||
-            storageEx.httpResultCode == 412
+            .firstOrNull()
+        if (storageEx != null) return true
+        val msg = error.message.orEmpty().lowercase()
+        return msg.contains("storage") || msg.contains("bucket") || msg.contains("not authorized")
     }
 
     override suspend fun pushPayload(
@@ -300,10 +299,10 @@ class FirebaseSyncTransport(
             } catch (e: CancellationException) {
                 throw e
             } catch (storageErr: Throwable) {
-                if (isStorageBucketUnprovisioned(storageErr) && compressedBytes.size <= MAX_INLINE_GZIP_BYTES) {
+                if (isStorageFallbackable(storageErr) && compressedBytes.size <= MAX_INLINE_GZIP_BYTES) {
                     Log.w(
                         TAG,
-                        "Cloud Storage bucket unavailable (${storageErr.message}); storing inline GZIP snapshot in Firestore $databaseId/${metadataPath(userId)}."
+                        "Cloud Storage unavailable (${storageErr.message}); storing inline GZIP snapshot in Firestore $databaseId/${metadataPath(userId)}."
                     )
                     storageMode = "firestore_inline"
                     inlineBase64 = Base64.encodeToString(compressedBytes, Base64.NO_WRAP)
@@ -370,13 +369,10 @@ class FirebaseSyncTransport(
                         } catch (e: CancellationException) {
                             throw e
                         } catch (storageErr: Throwable) {
-                            val storageEx = generateSequence(storageErr) { it.cause }
-                                .filterIsInstance<StorageException>()
-                                .firstOrNull()
-                            if (storageEx?.errorCode == StorageException.ERROR_OBJECT_NOT_FOUND) {
+                            if (isStorageFallbackable(storageErr)) {
                                 Log.w(
                                     TAG,
-                                    "Metadata exists at ${metadataPath(userId)} without Storage blob; skipping remote pull so local push can heal."
+                                    "Metadata exists at ${metadataPath(userId)} without readable Storage blob (${storageErr.message}); skipping remote pull so local push can heal."
                                 )
                                 null
                             } else {
@@ -581,6 +577,27 @@ data class SyncedExerciseRecord(
 ) : SyncedRecord
 
 @Serializable
+data class SyncedHydrationPoint(
+    val type: String,
+    val everyMinutes: Int? = null,
+    val offsetMinutes: Int? = null,
+    val amountMl: Int
+)
+
+@Serializable
+data class SyncedExerciseRoutineRecord(
+    override val id: String,
+    override val updatedAt: Long,
+    val name: String,
+    val exerciseType: String,
+    val targetMinutes: Int,
+    val targetDistanceM: Double? = null,
+    val customName: String = "",
+    val hydrationPoints: List<SyncedHydrationPoint> = emptyList(),
+    val createdAt: String = ""
+) : SyncedRecord
+
+@Serializable
 data class SyncedSleepRecord(
     override val id: String,
     override val updatedAt: Long,
@@ -613,7 +630,9 @@ data class SyncedMedicineReminderRecord(
     val time: String,
     val scheduleNote: String,
     val enabled: Boolean = true,
-    val takenToday: Boolean = false
+    val takenToday: Boolean = false,
+    val takenDate: String = "",
+    val snoozedUntilMillis: Long = 0L
 ) : SyncedRecord
 
 @Serializable
@@ -624,13 +643,22 @@ data class SyncPayloadEnvelope(
     val waterEntries: List<SyncedWaterRecord> = emptyList(),
     val stepEntries: List<SyncedStepRecord> = emptyList(),
     val exerciseEntries: List<SyncedExerciseRecord> = emptyList(),
+    val exerciseRoutines: List<SyncedExerciseRoutineRecord> = emptyList(),
     val sleepEntries: List<SyncedSleepRecord> = emptyList(),
     val medicineBills: List<SyncedMedicineBillRecord> = emptyList(),
-    val medicineReminders: List<SyncedMedicineReminderRecord> = emptyList()
+    val medicineReminders: List<SyncedMedicineReminderRecord> = emptyList(),
+    val waterGoalMl: Int? = null,
+    val stepsGoal: Int? = null,
+    val stridePreset: String? = null,
+    val strideMeters: Double? = null,
+    val sleepGoalHours: Double? = null,
+    val sleepRemindersEnabled: Boolean? = null,
+    val goalsUpdatedAt: Long = 0L,
+    val deletedRecords: Map<String, Long> = emptyMap()
 ) {
     val totalRecordCount: Int
         get() = waterEntries.size + stepEntries.size + exerciseEntries.size +
-            sleepEntries.size + medicineBills.size + medicineReminders.size
+            exerciseRoutines.size + sleepEntries.size + medicineBills.size + medicineReminders.size
 
     companion object {
         const val CURRENT_SCHEMA_VERSION = 1
@@ -643,26 +671,20 @@ object SyncCompression {
         encodeDefaults = true
     }
 
+    val streamer: DownSnapshotStreamer = DownSnapshotStreamer()
+
     fun compress(envelope: SyncPayloadEnvelope): ByteArray {
         val raw = json.encodeToString(envelope).toByteArray(Charsets.UTF_8)
-        val out = ByteArrayOutputStream(raw.size / 2 + 64)
-        GZIPOutputStream(out).use { gzip -> gzip.write(raw) }
-        return out.toByteArray()
+        return streamer.compress(raw).getOrThrow().compressedBytes
     }
 
     fun decompress(compressedBytes: ByteArray): SyncPayloadEnvelope {
-        val raw = GZIPInputStream(ByteArrayInputStream(compressedBytes)).use { gzip ->
-            gzip.readBytes()
-        }
+        val raw = streamer.decompress(compressedBytes).getOrThrow()
         return json.decodeFromString(raw.toString(Charsets.UTF_8))
     }
 
     fun formatByteSize(bytes: Long?): String? {
         if (bytes == null || bytes < 0L) return null
-        return when {
-            bytes < 1024L -> "$bytes B"
-            bytes < 1024L * 1024L -> String.format(java.util.Locale.US, "%.1f KB", bytes / 1024.0)
-            else -> String.format(java.util.Locale.US, "%.2f MB", bytes / (1024.0 * 1024.0))
-        }
+        return DownSnapshotStreamer.formatBytes(bytes.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
     }
 }

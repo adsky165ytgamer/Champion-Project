@@ -35,9 +35,7 @@ object MedicineReminders {
     private const val SNOOZE_MINUTES = 15
 
     fun canPost(context: Context): Boolean =
-        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
-            PackageManager.PERMISSION_GRANTED
+        com.projectdown.stack.core.PermissionBridge(context.applicationContext).canPostNotifications()
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -62,6 +60,12 @@ object MedicineReminders {
 
     private fun snoozeRequestCode(reminderId: String): Int =
         16200 + (reminderId.hashCode() and 0x0FFF)
+
+    private fun alarmIntent(context: Context, reminderId: String): Intent =
+        Intent(context, MedicineReminderReceiver::class.java).apply {
+            action = ACTION_SHOW_REMINDER
+            putExtra(EXTRA_REMINDER_ID, reminderId)
+        }
 
     /** Parses HH:mm (24h) into minutes since midnight, returning null if invalid. */
     fun parseMinuteOfDay(time: String): Int? {
@@ -88,7 +92,7 @@ object MedicineReminders {
         return cal.timeInMillis
     }
 
-    /** Schedules (or replaces) a daily inexact repeating alarm for [reminder]. */
+    /** Schedules (or replaces) a daily inexact repeating alarm for [reminder] via `:down-stack-core`. */
     fun scheduleDaily(context: Context, reminder: MedicineReminder) {
         val app = context.applicationContext
         if (!reminder.enabled) {
@@ -96,27 +100,26 @@ object MedicineReminders {
             return
         }
         ensureChannel(app)
-        val alarms = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-        val triggerAt = nextOccurrenceMillis(reminder.time)
-        val pi = showPendingIntent(app, reminder.id, dailyRequestCode(reminder.id))
-        runCatching {
-            alarms.setInexactRepeating(
-                AlarmManager.RTC_WAKEUP,
-                triggerAt,
-                AlarmManager.INTERVAL_DAY,
-                pi
-            )
-        }
+        val scheduler = com.projectdown.stack.core.AndroidInexactAlarmScheduler(app)
+        scheduler.schedule(
+            spec = com.projectdown.stack.core.DownAlarmSpec(
+                requestCode = dailyRequestCode(reminder.id),
+                triggerAtMillis = nextOccurrenceMillis(reminder.time),
+                intervalMillis = AlarmManager.INTERVAL_DAY,
+                repeating = true,
+                wakeup = true
+            ),
+            targetIntent = alarmIntent(app, reminder.id)
+        )
     }
 
     /** Cancels both daily and snooze alarms plus any active notification for [reminderId]. */
     fun cancel(context: Context, reminderId: String) {
         val app = context.applicationContext
-        val alarms = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
-        if (alarms != null) {
-            runCatching { alarms.cancel(showPendingIntent(app, reminderId, dailyRequestCode(reminderId))) }
-            runCatching { alarms.cancel(showPendingIntent(app, reminderId, snoozeRequestCode(reminderId))) }
-        }
+        val scheduler = com.projectdown.stack.core.AndroidInexactAlarmScheduler(app)
+        val intent = alarmIntent(app, reminderId)
+        scheduler.cancel(dailyRequestCode(reminderId), intent)
+        scheduler.cancel(snoozeRequestCode(reminderId), intent)
         cancelNotification(app, reminderId)
     }
 
@@ -136,12 +139,17 @@ object MedicineReminders {
 
     fun scheduleSnooze(context: Context, reminder: MedicineReminder, delayMinutes: Int = SNOOZE_MINUTES) {
         val app = context.applicationContext
-        val alarms = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-        val triggerAt = System.currentTimeMillis() + (delayMinutes * 60_000L)
-        val pi = showPendingIntent(app, reminder.id, snoozeRequestCode(reminder.id))
-        runCatching {
-            alarms.set(AlarmManager.RTC_WAKEUP, triggerAt, pi)
-        }
+        val scheduler = com.projectdown.stack.core.AndroidInexactAlarmScheduler(app)
+        scheduler.schedule(
+            spec = com.projectdown.stack.core.DownAlarmSpec(
+                requestCode = snoozeRequestCode(reminder.id),
+                triggerAtMillis = System.currentTimeMillis() + (delayMinutes * 60_000L),
+                intervalMillis = 0L,
+                repeating = false,
+                wakeup = true
+            ),
+            targetIntent = alarmIntent(app, reminder.id)
+        )
     }
 
     fun cancelNotification(context: Context, reminderId: String) {
@@ -230,6 +238,9 @@ class MedicineReminderReceiver : BroadcastReceiver() {
             MedicineReminders.ACTION_MARK_TAKEN -> {
                 repo.markReminderTaken(reminderId, taken = true)
                 MedicineReminders.cancelNotification(context, reminderId)
+                (context.applicationContext as? com.healthindia360.app.HealthIndia360App)
+                    ?.syncManager
+                    ?.notifyLocalMutation(namespace = "reminder", mutatedIds = listOf(reminderId))
             }
             MedicineReminders.ACTION_SNOOZE_15M -> {
                 val updated = repo.snoozeReminder(reminderId, minutes = 15)
@@ -237,6 +248,9 @@ class MedicineReminderReceiver : BroadcastReceiver() {
                 if (updated != null) {
                     MedicineReminders.scheduleSnooze(context, updated, delayMinutes = 15)
                 }
+                (context.applicationContext as? com.healthindia360.app.HealthIndia360App)
+                    ?.syncManager
+                    ?.notifyLocalMutation(namespace = "reminder", mutatedIds = listOf(reminderId))
             }
         }
     }

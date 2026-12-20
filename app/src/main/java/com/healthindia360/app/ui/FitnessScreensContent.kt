@@ -79,6 +79,7 @@ fun WaterScreenContent(
     var showLogDialog by remember { mutableStateOf(false) }
     var logTime by remember { mutableStateOf(state.nowTime) }
     var logAmount by remember { mutableStateOf(250) }
+    var logAmountText by remember { mutableStateOf("250") }
 
     var showScheduleDialog by remember { mutableStateOf(false) }
     var schStart by remember { mutableStateOf("08:00") }
@@ -129,7 +130,12 @@ fun WaterScreenContent(
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             FilledTonalButton(
-                onClick = { logTime = TimeUtil.nowTime(); showLogDialog = true },
+                onClick = {
+                    logTime = TimeUtil.nowTime()
+                    logAmount = 250
+                    logAmountText = "250"
+                    showLogDialog = true
+                },
                 modifier = Modifier.weight(1f).height(56.dp),
                 shape = RoundedCornerShape(28.dp)
             ) {
@@ -173,6 +179,8 @@ fun WaterScreenContent(
     }
 
     if (showLogDialog) {
+        val parsedAmount = logAmountText.toIntOrNull()
+        val isAmountValid = parsedAmount != null && parsedAmount in 1..5000
         AlertDialog(
             onDismissRequest = { showLogDialog = false },
             title = { Text("Log Water") },
@@ -186,12 +194,23 @@ fun WaterScreenContent(
                         isError = logTime.isNotEmpty() && !TimeUtil.isValidTime(logTime),
                         modifier = Modifier.fillMaxWidth()
                     )
-                    AmountPresets(selected = logAmount, onSelected = { logAmount = it })
+                    AmountPresets(
+                        selected = logAmount,
+                        onSelected = {
+                            logAmount = it
+                            logAmountText = it.toString()
+                        }
+                    )
                     TextField(
-                        value = logAmount.toString(),
-                        onValueChange = { it.toIntOrNull()?.let { v -> if (v in 1..5000) logAmount = v } },
+                        value = logAmountText,
+                        onValueChange = { raw ->
+                            val digits = raw.filter { c -> c.isDigit() }.take(4)
+                            logAmountText = digits
+                            digits.toIntOrNull()?.takeIf { v -> v in 1..5000 }?.let { logAmount = it }
+                        },
                         label = { Text("Amount (ml) — custom") },
                         singleLine = true,
+                        isError = logAmountText.isNotEmpty() && !isAmountValid,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -199,8 +218,13 @@ fun WaterScreenContent(
             },
             confirmButton = {
                 TextButton(
-                    onClick = { viewModel.addOneOff(logTime, logAmount); showLogDialog = false },
-                    enabled = TimeUtil.isValidTime(logTime)
+                    onClick = {
+                        parsedAmount?.takeIf { it in 1..5000 }?.let { amount ->
+                            viewModel.addOneOff(logTime, amount)
+                            showLogDialog = false
+                        }
+                    },
+                    enabled = TimeUtil.isValidTime(logTime) && isAmountValid
                 ) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { showLogDialog = false }) { Text("Cancel") } }
@@ -255,7 +279,10 @@ fun WaterScreenContent(
                             }
                         }
                     },
-                    enabled = TimeUtil.isValidTime(schStart) && TimeUtil.isValidTime(schEnd) && schEnd >= schStart
+                    enabled = TimeUtil.isValidTime(schStart) &&
+                        TimeUtil.isValidTime(schEnd) &&
+                        schEnd >= schStart &&
+                        (schInterval.toIntOrNull() in 1..12)
                 ) { Text("Create") }
             },
             dismissButton = { TextButton(onClick = { showScheduleDialog = false }) { Text("Cancel") } }
@@ -281,7 +308,8 @@ fun WaterScreenContent(
                     onClick = {
                         goalInput.toIntOrNull()?.let { viewModel.setGoal(it) }
                         showGoalDialog = false
-                    }
+                    },
+                    enabled = (goalInput.toIntOrNull() ?: 0) > 0
                 ) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { showGoalDialog = false }) { Text("Cancel") } }

@@ -62,10 +62,14 @@ class MedicineRepository(context: Context) {
 
     fun getReminders(): List<MedicineReminder> {
         val raw = prefs.getString(KEY_REMINDERS, null) ?: return emptyList()
+        val today = TimeUtil.todayStr()
         return runCatching {
             val arr = JSONArray(raw)
             List(arr.length()) { idx ->
                 val o = arr.getJSONObject(idx)
+                val rawTaken = o.optBoolean("takenToday", false)
+                val rawTakenDate = o.optString("takenDate", "")
+                val effectiveTaken = rawTaken && (rawTakenDate.isBlank() || rawTakenDate == today)
                 MedicineReminder(
                     id = o.optString("id"),
                     medicineName = o.optString("medicineName"),
@@ -73,8 +77,9 @@ class MedicineRepository(context: Context) {
                     time = o.optString("time", "08:00"),
                     scheduleNote = o.optString("scheduleNote", "Daily"),
                     enabled = o.optBoolean("enabled", true),
-                    takenToday = o.optBoolean("takenToday", false),
-                    snoozedUntilMillis = o.optLong("snoozedUntilMillis", 0L)
+                    takenToday = effectiveTaken,
+                    snoozedUntilMillis = o.optLong("snoozedUntilMillis", 0L),
+                    takenDate = if (effectiveTaken) rawTakenDate else ""
                 )
             }
         }.getOrDefault(emptyList())
@@ -114,11 +119,13 @@ class MedicineRepository(context: Context) {
     }
 
     fun markReminderTaken(id: String, taken: Boolean) {
+        val today = TimeUtil.todayStr()
         val updated = getReminders().map { r ->
             if (r.id == id) {
                 r.copy(
                     takenToday = taken,
-                    snoozedUntilMillis = if (taken) 0L else r.snoozedUntilMillis
+                    snoozedUntilMillis = if (taken) 0L else r.snoozedUntilMillis,
+                    takenDate = if (taken) today else ""
                 )
             } else r
         }
@@ -126,12 +133,14 @@ class MedicineRepository(context: Context) {
     }
 
     fun toggleReminderTaken(id: String) {
+        val today = TimeUtil.todayStr()
         val updated = getReminders().map { r ->
             if (r.id == id) {
                 val nextTaken = !r.takenToday
                 r.copy(
                     takenToday = nextTaken,
-                    snoozedUntilMillis = if (nextTaken) 0L else r.snoozedUntilMillis
+                    snoozedUntilMillis = if (nextTaken) 0L else r.snoozedUntilMillis,
+                    takenDate = if (nextTaken) today else ""
                 )
             } else r
         }
@@ -148,7 +157,8 @@ class MedicineRepository(context: Context) {
             if (r.id == id) {
                 r.copy(
                     takenToday = false,
-                    snoozedUntilMillis = nowMillis + (minutes * 60_000L)
+                    snoozedUntilMillis = nowMillis + (minutes * 60_000L),
+                    takenDate = ""
                 ).also { target = it }
             } else r
         }
@@ -173,6 +183,7 @@ class MedicineRepository(context: Context) {
                     put("enabled", r.enabled)
                     put("takenToday", r.takenToday)
                     put("snoozedUntilMillis", r.snoozedUntilMillis)
+                    put("takenDate", r.takenDate)
                 }
             )
         }

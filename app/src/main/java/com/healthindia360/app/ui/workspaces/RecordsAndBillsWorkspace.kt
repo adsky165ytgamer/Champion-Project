@@ -103,7 +103,7 @@ fun RecordsAndBillsWorkspace(
     var showAddBillSheet by rememberSaveable { mutableStateOf(false) }
     var showPharmaciesSheet by rememberSaveable { mutableStateOf(false) }
     var selectedBillId by rememberSaveable { mutableStateOf<String?>(null) }
-    var showAllBills by rememberSaveable { mutableStateOf(false) }
+    var showAllBills by rememberSaveable { mutableStateOf(true) }
 
     val filteredBills = remember(state.bills, selectedCategory) {
         if (selectedCategory == "All") {

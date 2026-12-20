@@ -51,7 +51,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -66,11 +65,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.healthindia360.app.ai.configureAppCheck
-import com.healthindia360.app.data.ExerciseType
-import com.healthindia360.app.data.Intensity
 import com.healthindia360.app.data.TimeUtil
 import com.healthindia360.app.data.UiPreferences
-import com.healthindia360.app.data.WalkType
 import com.healthindia360.app.sdui.SduiActionId
 import com.healthindia360.app.sdui.SduiRemoteConfigRepository
 import com.healthindia360.app.ui.CloudSyncViewModel
@@ -100,9 +96,9 @@ import com.healthindia360.app.ui.workspaces.CommandCenterScreen
 import com.healthindia360.app.ui.workspaces.MedicationsWorkspace
 import com.healthindia360.app.ui.workspaces.RecordsAndBillsWorkspace
 import com.projectdown.stack.adaptive.AdaptiveUiSpec
+import com.projectdown.stack.adaptive.DownAdaptiveNavigationContainer
 import com.projectdown.stack.adaptive.DownAdaptiveRoot
 import com.projectdown.stack.optimizer.AnimationBudget
-import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val waterViewModel: WaterTrackerViewModel by viewModels()
@@ -273,9 +269,9 @@ private fun HealthIndia360Root(
     val insightsState by insightsViewModel.state.collectAsStateWithLifecycle()
     val medicineState by medicineViewModel.state.collectAsStateWithLifecycle()
     val syncState by cloudSyncViewModel.state.collectAsStateWithLifecycle()
+    val syncAppliedVersion by cloudSyncViewModel.syncManager.syncAppliedVersion.collectAsStateWithLifecycle()
     val authFeedbackEvent by cloudSyncViewModel.feedbackEvent.collectAsStateWithLifecycle()
     val sduiState by sduiRepository.state.collectAsStateWithLifecycle()
-    val coroutineScope = rememberCoroutineScope()
 
     val localContext = LocalContext.current
     val activityContext = remember(localContext) {
@@ -289,6 +285,18 @@ private fun HealthIndia360Root(
     // Fallback-first Remote Config fetch (non-blocking — compiled defaults render immediately).
     LaunchedEffect(Unit) {
         sduiRepository.fetchAndActivate(forceRefresh = false)
+    }
+
+    // Reload every local ViewModel immediately whenever a cloud pull/merge lands.
+    LaunchedEffect(syncAppliedVersion) {
+        if (syncAppliedVersion > 0L) {
+            waterViewModel.refresh()
+            stepsViewModel.refresh()
+            exerciseViewModel.refresh()
+            sleepViewModel.refresh()
+            medicineViewModel.refresh()
+            insightsViewModel.refresh(allowAiRefinement = false)
+        }
     }
 
     LaunchedEffect(activeRouteIndex) {
@@ -317,7 +325,6 @@ private fun HealthIndia360Root(
     }
 
     val useSidebar = adaptiveSpec.widthSizeClass != WindowWidthSizeClass.Compact
-    val isPullSyncParked = cloudSyncViewModel.syncManager.isPullSyncParked
 
     val handleSduiAction: (SduiActionId) -> Unit = { actionId ->
         when (actionId) {
@@ -332,32 +339,9 @@ private fun HealthIndia360Root(
         }
     }
 
-    val onQuickLoadSampleDay: () -> Unit = {
-        if (waterState.summary.totalMl == 0) {
-            waterViewModel.addOneOff(TimeUtil.nowTime(), 1000)
-        }
-        if (stepsState.summary.totalSteps == 0) {
-            stepsViewModel.addSteps(4500, WalkType.BRISK)
-        }
-        if (exerciseState.summary.totalMinutes == 0) {
-            exerciseViewModel.logExercise(
-                exerciseType = ExerciseType.RUNNING,
-                minutes = 25,
-                distanceM = 3200.0,
-                intensity = Intensity.MODERATE
-            )
-        }
-        if (sleepState.summary.totalMinutes == 0) {
-            sleepViewModel.logPreset(7.5)
-        }
-    }
-
-    Row(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.background)
-    ) {
-        if (useSidebar) {
+    DownAdaptiveNavigationContainer(
+        widthSizeClass = adaptiveSpec.widthSizeClass,
+        rail = {
             CollapsibleExpressiveSidebar(
                 currentKey = currentKey,
                 expanded = sidebarExpanded,
@@ -367,12 +351,11 @@ private fun HealthIndia360Root(
                 onLongPressRoute = { route -> longPressedRouteId = route.routeId },
                 onOpenAccountSheet = { navigateTo(HealthNavKey.System) }
             )
-        }
-
-        Scaffold(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight(),
+        },
+        content = { railActive ->
+            Scaffold(
+                modifier = Modifier
+                    .fillMaxSize(),
             containerColor = colors.background,
             contentColor = colors.onSurface,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -430,7 +413,7 @@ private fun HealthIndia360Root(
                 }
             },
             bottomBar = {
-                if (!useSidebar) {
+                if (!railActive) {
                     HealthNavigationBar(
                         currentKey = currentKey,
                         onNavigate = ::navigateTo,
@@ -468,10 +451,9 @@ private fun HealthIndia360Root(
                             sleepState = sleepState,
                             insightsState = insightsState,
                             medicineState = medicineState,
-                            isPullSyncParked = isPullSyncParked,
+                            syncState = syncState,
                             onSduiAction = handleSduiAction,
                             onQuickAddWater250 = { waterViewModel.addOneOff(TimeUtil.nowTime(), 250) },
-                            onLoadSampleDay = onQuickLoadSampleDay,
                             onToggleReminderTaken = { id -> medicineViewModel.toggleReminderTaken(id) },
                             onSnoozeReminder15m = { id -> medicineViewModel.snoozeReminder(id, 15) },
                             onOpenMedications = { navigateTo(HealthNavKey.Medications) },
@@ -513,14 +495,13 @@ private fun HealthIndia360Root(
                 }
             }
         }
-    }
+        }
+    )
 
     if (showAccountSheet) {
         AccountSystemSheet(
             syncState = syncState,
-            sduiState = sduiState,
             authFeedback = authFeedbackEvent,
-            isPullSyncParked = isPullSyncParked,
             hapticsEnabled = hapticsEnabled,
             animationBudget = adaptiveSpec.animationBudget,
             onDismiss = { showAccountSheet = false },
@@ -536,14 +517,6 @@ private fun HealthIndia360Root(
             onFcmNudgeToggle = { cloudSyncViewModel.setFcmNudgeEnabled(it) },
             onHapticsToggle = { uiPreferences.setHapticsEnabled(it) },
             onDismissAuthFeedback = { cloudSyncViewModel.dismissAuthFeedback() },
-            onRefreshSdui = {
-                coroutineScope.launch {
-                    sduiRepository.fetchAndActivate(forceRefresh = true)
-                }
-            },
-            onTestMalformedSdui = {
-                sduiRepository.applyRawPayloadForVerification("{broken_sdui_payload")
-            },
             onOpenHealthHub = {
                 navigateTo(HealthNavKey.Fitness(0))
             }
@@ -568,12 +541,7 @@ private fun HealthIndia360Root(
                 onOpenScanner = { navigateTo(HealthNavKey.Medications) },
                 onOpenFitnessTab = { tab -> navigateTo(HealthNavKey.Fitness(tab)) },
                 onRefreshInsights = { insightsViewModel.refresh(allowAiRefinement = true) },
-                onSyncOrAccount = { navigateTo(HealthNavKey.System) },
-                onRefreshRemoteConfig = {
-                    coroutineScope.launch {
-                        sduiRepository.fetchAndActivate(forceRefresh = true)
-                    }
-                }
+                onSyncOrAccount = { navigateTo(HealthNavKey.System) }
             )
         }
     }

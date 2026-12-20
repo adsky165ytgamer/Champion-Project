@@ -3,6 +3,7 @@ package com.healthindia360.app.sync
 import android.content.Context
 import android.content.SharedPreferences
 import java.io.File
+import org.json.JSONObject
 
 data class BoundSyncAccount(
     val userId: String,
@@ -23,9 +24,9 @@ data class AccountSyncMetadata(
 )
 
 /**
- * Strictly scopes every sync cursor, dirty flag, preference toggle, and pre-compiled
- * GZIP payload cache file by [userId] (`GoogleIdTokenCredential.uniqueId`) so switching
- * from Account A to Account B never mixes records or cursors.
+ * Strictly scopes every sync cursor, dirty flag, preference toggle, deletion tombstone,
+ * record timestamp, and pre-compiled GZIP payload cache file by [userId]
+ * so switching accounts never mixes records or cursors.
  */
 class SyncAccountStore(private val context: Context) {
 
@@ -115,14 +116,131 @@ class SyncAccountStore(private val context: Context) {
         prefs.edit().putLong(recordTsKey(userId, namespace, recordId), updatedAt).apply()
     }
 
+    fun setMutationTimestamp(userId: String?, namespace: String, recordId: String, updatedAt: Long) {
+        val scope = userId?.takeIf { it.isNotBlank() } ?: PRE_SIGNIN_SCOPE
+        val tombstones = getTombstones(scope).toMutableMap()
+        tombstones.remove(tombstoneKey(namespace, recordId))
+        prefs.edit()
+            .putLong(recordTsKey(scope, namespace, recordId), updatedAt)
+            .putString(key(scope, "tombstones"), encodeTombstones(tombstones))
+            .apply()
+    }
+
+    fun recordTombstone(userId: String?, namespace: String, recordId: String, deletedAt: Long) {
+        val scope = userId?.takeIf { it.isNotBlank() } ?: PRE_SIGNIN_SCOPE
+        val tombstones = getTombstones(scope).toMutableMap()
+        val tKey = tombstoneKey(namespace, recordId)
+        val existing = tombstones[tKey] ?: 0L
+        if (deletedAt >= existing) {
+            tombstones[tKey] = deletedAt
+        }
+        prefs.edit()
+            .putString(key(scope, "tombstones"), encodeTombstones(tombstones))
+            .apply()
+    }
+
+    fun getTombstones(userId: String): Map<String, Long> {
+        val raw = prefs.getString(key(userId, "tombstones"), null) ?: return emptyMap()
+        return decodeTombstones(raw)
+    }
+
+    fun saveTombstones(userId: String, tombstones: Map<String, Long>) {
+        prefs.edit()
+            .putString(key(userId, "tombstones"), encodeTombstones(tombstones))
+            .apply()
+    }
+
+    fun getGoalsUpdatedAt(userId: String): Long =
+        prefs.getLong(key(userId, "goals_updated_at"), 0L)
+
+    fun setGoalsUpdatedAt(userId: String?, updatedAt: Long) {
+        val scope = userId?.takeIf { it.isNotBlank() } ?: PRE_SIGNIN_SCOPE
+        prefs.edit().putLong(key(scope, "goals_updated_at"), updatedAt).apply()
+    }
+
+    /**
+     * Moves any offline/pre-sign-in mutation timestamps, tombstones, and goal timestamps
+     * into [userId]'s isolated scope when the user signs in on a device.
+     */
+    fun adoptPreSignInMutations(userId: String) {
+        val prePrefix = "ts_${PRE_SIGNIN_SCOPE}_"
+        val userPrefix = "ts_${userId}_"
+        val all = prefs.all
+        val editor = prefs.edit()
+        var changed = false
+
+        for ((k, v) in all) {
+            if (k.startsWith(prePrefix) && v is Long) {
+                val suffix = k.removePrefix(prePrefix)
+                val targetKey = "$userPrefix$suffix"
+                val existing = prefs.getLong(targetKey, 0L)
+                if (v > existing) {
+                    editor.putLong(targetKey, v)
+                }
+                editor.remove(k)
+                changed = true
+            }
+        }
+
+        val preTombstones = getTombstones(PRE_SIGNIN_SCOPE)
+        if (preTombstones.isNotEmpty()) {
+            val merged = getTombstones(userId).toMutableMap()
+            for ((k, ts) in preTombstones) {
+                val cur = merged[k] ?: 0L
+                if (ts > cur) merged[k] = ts
+            }
+            editor.putString(key(userId, "tombstones"), encodeTombstones(merged))
+            editor.remove(key(PRE_SIGNIN_SCOPE, "tombstones"))
+            changed = true
+        }
+
+        val preGoalsTs = getGoalsUpdatedAt(PRE_SIGNIN_SCOPE)
+        if (preGoalsTs > getGoalsUpdatedAt(userId)) {
+            editor.putLong(key(userId, "goals_updated_at"), preGoalsTs)
+            editor.remove(key(PRE_SIGNIN_SCOPE, "goals_updated_at"))
+            changed = true
+        } else if (preGoalsTs > 0L) {
+            editor.remove(key(PRE_SIGNIN_SCOPE, "goals_updated_at"))
+            changed = true
+        }
+
+        if (changed) {
+            editor.apply()
+        }
+    }
+
+    private fun encodeTombstones(map: Map<String, Long>): String {
+        val obj = JSONObject()
+        // Keep up to the 1000 most recent tombstones so prefs stay compact.
+        map.entries.sortedByDescending { it.value }.take(1000).forEach { (k, v) ->
+            obj.put(k, v)
+        }
+        return obj.toString()
+    }
+
+    private fun decodeTombstones(raw: String): Map<String, Long> = runCatching {
+        val obj = JSONObject(raw)
+        val out = LinkedHashMap<String, Long>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            val v = obj.optLong(k, 0L)
+            if (v > 0L) out[k] = v
+        }
+        out
+    }.getOrDefault(emptyMap())
+
     private fun key(userId: String, field: String): String = "acct_${userId}_$field"
 
     private fun recordTsKey(userId: String, namespace: String, recordId: String): String =
         "ts_${userId}_${namespace}_$recordId"
 
-    private companion object {
-        const val PREFS_NAME = "healthindia360_cloud_sync_prefs"
-        const val KEY_ACTIVE_USER_ID = "active_user_id"
-        const val SYNC_CACHE_DIR = "sync_payloads"
+    companion object {
+        private const val PREFS_NAME = "healthindia360_cloud_sync_prefs"
+        private const val KEY_ACTIVE_USER_ID = "active_user_id"
+        private const val PRE_SIGNIN_SCOPE = "__pre_signin__"
+        private const val SYNC_CACHE_DIR = "sync_payloads"
+
+        fun tombstoneKey(namespace: String, recordId: String): String = "$namespace:$recordId"
     }
 }

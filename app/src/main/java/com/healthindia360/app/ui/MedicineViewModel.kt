@@ -6,11 +6,14 @@ import android.app.Application
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.location.Location
 import android.location.LocationManager
+import android.net.Uri
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.healthindia360.app.HealthIndia360App
 import com.healthindia360.app.data.MedicineBill
 import com.healthindia360.app.data.MedicineReminder
 import com.healthindia360.app.data.MedicineRepository
@@ -18,6 +21,7 @@ import com.healthindia360.app.data.MedicineStripParser
 import com.healthindia360.app.data.NearbyPharmacy
 import com.healthindia360.app.data.OcrStripResult
 import com.healthindia360.app.data.TimeUtil
+import com.healthindia360.app.sync.HealthSyncManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -38,14 +42,14 @@ data class MedicineUiState(
     val activeReminderCount: Int = 0,
     val takenTodayCount: Int = 0,
     val pharmacies: List<NearbyPharmacy> = MedicineStripParser.fallbackPharmacies,
-    val locationStatus: String = "Sample area · MG Road (offline-safe demo)",
+    val locationStatus: String = "MG Road · Bengaluru (sample directory)",
     val pharmacyQuery: String = "",
     val only24Hours: Boolean = false
 )
 
 /**
  * Coordinates Medicine features: OCR Strip Scan, Bill Tracker, Medication Reminders,
- * and Nearby Pharmacies with safe local persistence and demo-ready fallbacks.
+ * and Nearby Pharmacies with safe local persistence and cloud sync.
  */
 class MedicineViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -53,6 +57,9 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _state = MutableStateFlow(MedicineUiState())
     val state: StateFlow<MedicineUiState> = _state.asStateFlow()
+
+    private fun syncManager(): HealthSyncManager? =
+        (getApplication<Application>() as? HealthIndia360App)?.syncManager
 
     init {
         refresh()
@@ -116,25 +123,38 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 ocrPreviewBitmap = scaled,
                 ocrResult = fallback,
-                ocrStatusMessage = "Strip photo captured. Review or edit extracted text below."
+                ocrStatusMessage = "Strip photo captured. Edit or parse label text below to verify details."
             )
         }
     }
 
-    fun handlePickedImage(hasUri: Boolean) {
-        if (!hasUri) {
+    fun handlePickedImage(uri: Uri?) {
+        if (uri == null) {
             _state.update {
                 it.copy(ocrStatusMessage = "No photo selected — sample strip remains active.")
             }
             return
         }
-        val sample = MedicineStripParser.sampleStrips[1].copy(sourceLabel = "Selected Strip Image")
-        _state.update {
-            it.copy(
-                ocrPreviewBitmap = null,
-                ocrResult = sample,
-                ocrStatusMessage = "Photo attached. Parsed strip summary ready to verify."
-            )
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val decoded = withContext(Dispatchers.IO) {
+                runCatching {
+                    app.contentResolver.openInputStream(uri)?.use { stream ->
+                        BitmapFactory.decodeStream(stream)?.let(::scalePreview)
+                    }
+                }.getOrNull()
+            }
+            _state.update { current ->
+                current.copy(
+                    ocrPreviewBitmap = decoded,
+                    ocrResult = current.ocrResult.copy(sourceLabel = "Gallery Strip Image"),
+                    ocrStatusMessage = if (decoded != null) {
+                        "Strip image attached — edit/parse label text below or choose a sample preset."
+                    } else {
+                        "Unable to preview selected image — edit/parse label text below."
+                    }
+                )
+            }
         }
     }
 
@@ -155,10 +175,11 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
     ) {
         if (title.isBlank() || amountInr <= 0.0) return
         viewModelScope.launch {
+            val id = "bill_${UUID.randomUUID().toString().take(8)}"
             withContext(Dispatchers.IO) {
                 repo.addBill(
                     MedicineBill(
-                        id = "bill_${UUID.randomUUID().toString().take(8)}",
+                        id = id,
                         title = title.trim(),
                         pharmacyName = pharmacyName.ifBlank { "Local Pharmacy" }.trim(),
                         amountInr = amountInr,
@@ -168,6 +189,7 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             refresh()
+            syncManager()?.notifyLocalMutation(namespace = "bill", mutatedIds = listOf(id))
         }
     }
 
@@ -175,6 +197,7 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { repo.removeBill(id) }
             refresh()
+            syncManager()?.notifyLocalMutation(namespace = "bill", deletedIds = listOf(id))
         }
     }
 
@@ -201,6 +224,7 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
             }
             com.healthindia360.app.reminder.MedicineReminders.scheduleDaily(app, reminder)
             refresh()
+            syncManager()?.notifyLocalMutation(namespace = "reminder", mutatedIds = listOf(reminder.id))
         }
     }
 
@@ -222,6 +246,7 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
                 com.healthindia360.app.reminder.MedicineReminders.scheduleDaily(app, updated)
             }
             refresh()
+            syncManager()?.notifyLocalMutation(namespace = "reminder", mutatedIds = listOf(id))
         }
     }
 
@@ -240,6 +265,7 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             refresh()
+            syncManager()?.notifyLocalMutation(namespace = "reminder", mutatedIds = listOf(id))
         }
     }
 
@@ -251,6 +277,7 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
                 com.healthindia360.app.reminder.MedicineReminders.cancelNotification(app, id)
             }
             refresh()
+            syncManager()?.notifyLocalMutation(namespace = "reminder", mutatedIds = listOf(id))
         }
     }
 
@@ -265,6 +292,7 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
                 com.healthindia360.app.reminder.MedicineReminders.cancelNotification(app, id)
             }
             refresh()
+            syncManager()?.notifyLocalMutation(namespace = "reminder", mutatedIds = listOf(id))
         }
     }
 
@@ -277,6 +305,7 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
                 com.healthindia360.app.reminder.MedicineReminders.scheduleSnooze(app, updated, minutes)
             }
             refresh()
+            syncManager()?.notifyLocalMutation(namespace = "reminder", mutatedIds = listOf(id))
         }
     }
 
@@ -286,6 +315,7 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.IO) { repo.removeReminder(id) }
             com.healthindia360.app.reminder.MedicineReminders.cancel(app, id)
             refresh()
+            syncManager()?.notifyLocalMutation(namespace = "reminder", deletedIds = listOf(id))
         }
     }
 
@@ -307,7 +337,7 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
             _state.update {
                 it.copy(
                     pharmacies = MedicineStripParser.fallbackPharmacies,
-                    locationStatus = "Location not granted — showing verified sample pharmacies"
+                    locationStatus = "Location not granted — showing sample directory"
                 )
             }
             return
@@ -318,7 +348,7 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
             _state.update {
                 it.copy(
                     pharmacies = MedicineStripParser.fallbackPharmacies,
-                    locationStatus = "GPS fix unavailable — showing verified sample pharmacies"
+                    locationStatus = "GPS fix unavailable — showing sample directory"
                 )
             }
         } else {
@@ -372,6 +402,7 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
                     put("scheduleNote", r.scheduleNote)
                     put("enabled", r.enabled)
                     put("takenToday", r.takenToday)
+                    put("takenDate", r.takenDate)
                     put("snoozedUntilMillis", r.snoozedUntilMillis)
                 }
             )
@@ -389,13 +420,20 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
     fun resetMedicineDemoData() {
         val app = getApplication<Application>()
         viewModelScope.launch {
-            val ids = withContext(Dispatchers.IO) {
-                val existingIds = repo.getReminders().map { it.id }
-                repo.resetDemoData()
-                existingIds
+            val (billIds, reminderIds) = withContext(Dispatchers.IO) {
+                val existingBillIds = repo.getBills().map { it.id }
+                val existingReminderIds = repo.getReminders().map { it.id }
+                repo.clearAllLocalRecords()
+                existingBillIds to existingReminderIds
             }
-            com.healthindia360.app.reminder.MedicineReminders.cancelAll(app, ids)
+            com.healthindia360.app.reminder.MedicineReminders.cancelAll(app, reminderIds)
             refresh()
+            if (billIds.isNotEmpty()) {
+                syncManager()?.notifyLocalMutation(namespace = "bill", deletedIds = billIds)
+            }
+            if (reminderIds.isNotEmpty()) {
+                syncManager()?.notifyLocalMutation(namespace = "reminder", deletedIds = reminderIds)
+            }
         }
     }
 }

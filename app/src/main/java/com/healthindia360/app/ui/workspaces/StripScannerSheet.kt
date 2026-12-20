@@ -92,7 +92,7 @@ fun StripScannerSheet(
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        vm.handlePickedImage(uri != null)
+        vm.handlePickedImage(uri)
     }
 
     val isSampleSource = ocr.sourceLabel.contains("sample", ignoreCase = true)
@@ -335,7 +335,7 @@ fun StripScannerSheet(
                     onScheduleFromScan(
                         ocr.medicineName,
                         ocr.strength,
-                        ocr.usageNote.take(80)
+                        ocr.usageNote
                     )
                 },
                 modifier = Modifier

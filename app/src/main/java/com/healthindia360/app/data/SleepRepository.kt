@@ -67,6 +67,11 @@ class SleepRepository(context: Context) {
         return changed
     }
 
+    @Synchronized
+    fun replaceAllEntries(entries: List<SleepEntry>) {
+        save(entries)
+    }
+
     fun getEntriesForDate(dateKey: String): List<SleepEntry> = getEntries().filter { it.dateKey == dateKey }
 
     /** Entries whose wake-up date is within the last [days] days, ending at [endDate] (inclusive). */

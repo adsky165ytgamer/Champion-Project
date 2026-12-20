@@ -120,6 +120,7 @@ dependencies {
     implementation(project(":down-stack-core"))
     implementation(project(":down-optimizer"))
     implementation(project(":down-adaptive"))
+    implementation(project(":down-ui"))
     implementation(project(":down-ai"))
 
     implementation(platform(libs.androidx.compose.bom))

@@ -73,6 +73,8 @@ import com.healthindia360.app.data.SleepMath
 import com.healthindia360.app.sdui.SduiActionId
 import com.healthindia360.app.sdui.SduiSlotRenderer
 import com.healthindia360.app.sdui.SduiState
+import com.healthindia360.app.sync.SyncMenuUiState
+import com.healthindia360.app.sync.SyncStatus
 import com.healthindia360.app.ui.ExerciseUiState
 import com.healthindia360.app.ui.InsightsUiState
 import com.healthindia360.app.ui.MedicineUiState
@@ -111,10 +113,9 @@ fun CommandCenterScreen(
     sleepState: SleepUiState,
     insightsState: InsightsUiState,
     medicineState: MedicineUiState,
-    isPullSyncParked: Boolean,
+    syncState: SyncMenuUiState,
     onSduiAction: (SduiActionId) -> Unit,
     onQuickAddWater250: () -> Unit,
-    onLoadSampleDay: () -> Unit,
     onToggleReminderTaken: (String) -> Unit,
     onSnoozeReminder15m: (String) -> Unit,
     onOpenMedications: () -> Unit,
@@ -129,7 +130,7 @@ fun CommandCenterScreen(
     val budget = adaptiveSpec.animationBudget
     val nowMs = System.currentTimeMillis()
     var showSevenDaySheet by rememberSaveable { mutableStateOf(false) }
-    var showAllSchedule by rememberSaveable { mutableStateOf(false) }
+    var showAllSchedule by rememberSaveable { mutableStateOf(true) }
 
     val sortedReminders = remember(medicineState.reminders) {
         medicineState.reminders.sortedBy { it.time }
@@ -155,6 +156,15 @@ fun CommandCenterScreen(
             .coerceIn(0f, 1f)
     } else 0f
 
+    val (statusLabel, statusAccent, statusContainer) = when {
+        !syncState.isSignedIn -> Triple("Sign in", semantics.info, semantics.infoContainer)
+        syncState.status == SyncStatus.SYNCING -> Triple("Syncing", semantics.info, semantics.infoContainer)
+        syncState.status == SyncStatus.SYNCED -> Triple("Synced", semantics.positive, semantics.positiveContainer)
+        syncState.status == SyncStatus.OFFLINE -> Triple("Offline", semantics.caution, semantics.cautionContainer)
+        syncState.status == SyncStatus.ERROR -> Triple("Sync issue", colors.error, colors.errorContainer)
+        else -> Triple("Ready", semantics.info, semantics.infoContainer)
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -172,9 +182,9 @@ fun CommandCenterScreen(
             // Header strip: short title + 1 status pill
             ScreenAuraHeader(
                 title = "Home",
-                actionLabel = if (isPullSyncParked) "Local" else "Synced",
-                actionAccent = if (isPullSyncParked) semantics.info else semantics.positive,
-                actionContainer = if (isPullSyncParked) semantics.infoContainer else semantics.positiveContainer,
+                actionLabel = statusLabel,
+                actionAccent = statusAccent,
+                actionContainer = statusContainer,
                 actionTestTag = "home_status_pill",
                 onActionClick = onOpenAccountSheet
             )
@@ -236,7 +246,7 @@ fun CommandCenterScreen(
                     }
                 }
 
-                // Quick actions strip (Water +250ml, Scan Strip, Sample Day)
+                // Quick actions strip (Water +250ml, Scan Strip)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
@@ -260,16 +270,6 @@ fun CommandCenterScreen(
                             .weight(1f)
                             .testTag("home_quick_scan_button")
                     )
-                    if (waterState.summary.totalMl == 0 && stepsState.summary.totalSteps == 0) {
-                        ActionPill(
-                            label = "Sample",
-                            accent = colors.onSurface,
-                            container = colors.surfaceContainerHigh,
-                            outlined = true,
-                            onClick = onLoadSampleDay,
-                            modifier = Modifier.testTag("home_sample_day_button")
-                        )
-                    }
                 }
             }
 

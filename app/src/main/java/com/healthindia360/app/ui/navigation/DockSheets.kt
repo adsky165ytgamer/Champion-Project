@@ -186,8 +186,7 @@ fun RouteQuickActionsSheet(
     onOpenScanner: () -> Unit,
     onOpenFitnessTab: (Int) -> Unit,
     onRefreshInsights: () -> Unit,
-    onSyncOrAccount: () -> Unit,
-    onRefreshRemoteConfig: () -> Unit
+    onSyncOrAccount: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     val semantics = MaterialTheme.semanticColors
@@ -210,8 +209,7 @@ fun RouteQuickActionsSheet(
             QuickAction("Refresh Insights", Icons.Filled.Refresh, semantics.info, onRefreshInsights)
         )
         HealthNavKey.System -> listOf(
-            QuickAction("Account & Sync", Icons.AutoMirrored.Filled.KeyboardArrowRight, routeAccent, onSyncOrAccount),
-            QuickAction("Refresh Config", Icons.Filled.Refresh, colors.secondary, onRefreshRemoteConfig)
+            QuickAction("Account & Sync", Icons.AutoMirrored.Filled.KeyboardArrowRight, routeAccent, onSyncOrAccount)
         )
         is HealthNavKey.Fitness -> listOf(
             QuickAction("+250 ml Water", Icons.Filled.Add, semantics.info, onQuickAddWater),

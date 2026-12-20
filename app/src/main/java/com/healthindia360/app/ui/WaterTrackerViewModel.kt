@@ -3,6 +3,7 @@ package com.healthindia360.app.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.healthindia360.app.HealthIndia360App
 import com.healthindia360.app.cache.ViewCache
 import com.healthindia360.app.data.DailySummary
 import com.healthindia360.app.data.Repository
@@ -10,6 +11,7 @@ import com.healthindia360.app.data.TimeUtil
 import com.healthindia360.app.data.WaterEntry
 import com.healthindia360.app.python.InsightsBridge
 import com.healthindia360.app.python.PythonBridge
+import com.healthindia360.app.sync.HealthSyncManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -54,6 +56,9 @@ class WaterTrackerViewModel(app: Application) : AndroidViewModel(app) {
 
     private var refreshJob: Job? = null
 
+    private fun syncManager(): HealthSyncManager? =
+        (getApplication<Application>() as? HealthIndia360App)?.syncManager
+
     init { refresh() }
 
     /**
@@ -86,7 +91,7 @@ class WaterTrackerViewModel(app: Application) : AndroidViewModel(app) {
     fun addOneOff(time: String, amountMl: Int) {
         if (!TimeUtil.isValidTime(time) || amountMl !in 1..5000) return
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
+            val addedId = withContext(Dispatchers.IO) {
                 val id = UUID.randomUUID().toString()
                 val date = TimeUtil.todayStr()
                 val entry = PythonBridge.logEntry(id, time, amountMl, date)
@@ -94,14 +99,16 @@ class WaterTrackerViewModel(app: Application) : AndroidViewModel(app) {
                 repo.addEntry(entry)
                 ViewCache.clear()
                 InsightsBridge.clearPythonCache()
+                id
             }
             refresh()
+            syncManager()?.notifyLocalMutation(namespace = "water", mutatedIds = listOf(addedId))
         }
     }
 
     fun addHourlySchedule(startTime: String, endTime: String, intervalHours: Int, amountMl: Int) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
+            val addedIds = withContext(Dispatchers.IO) {
                 val date = TimeUtil.todayStr()
                 val sid = "sch_" + UUID.randomUUID().toString().take(8)
                 // Python-first; the Kotlin fallback keeps schedules working while the
@@ -113,8 +120,12 @@ class WaterTrackerViewModel(app: Application) : AndroidViewModel(app) {
                     ViewCache.clear()
                     InsightsBridge.clearPythonCache()
                 }
+                slots.map { it.id }
             }
             refresh()
+            if (addedIds.isNotEmpty()) {
+                syncManager()?.notifyLocalMutation(namespace = "water", mutatedIds = addedIds)
+            }
         }
     }
 
@@ -161,17 +172,25 @@ class WaterTrackerViewModel(app: Application) : AndroidViewModel(app) {
                 InsightsBridge.clearPythonCache()
             }
             refresh()
+            syncManager()?.notifyLocalMutation(namespace = "water", deletedIds = listOf(id))
         }
     }
 
     fun removeSchedule(scheduleId: String) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
+            val removedIds = withContext(Dispatchers.IO) {
+                val targetIds = repo.getEntries()
+                    .filter { it.scheduleId == scheduleId }
+                    .map { it.id }
                 repo.removeSchedule(scheduleId)
                 ViewCache.clear()
                 InsightsBridge.clearPythonCache()
+                targetIds
             }
             refresh()
+            if (removedIds.isNotEmpty()) {
+                syncManager()?.notifyLocalMutation(namespace = "water", deletedIds = removedIds)
+            }
         }
     }
 
@@ -183,6 +202,7 @@ class WaterTrackerViewModel(app: Application) : AndroidViewModel(app) {
                 InsightsBridge.clearPythonCache()
             }
             refresh()
+            syncManager()?.notifyLocalMutation(namespace = "water", mutatedIds = listOf(id))
         }
     }
 
@@ -194,6 +214,7 @@ class WaterTrackerViewModel(app: Application) : AndroidViewModel(app) {
                 InsightsBridge.clearPythonCache()
             }
             refresh()
+            syncManager()?.notifyLocalMutation(goalsChanged = true)
         }
     }
 }

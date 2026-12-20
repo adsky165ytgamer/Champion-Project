@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -26,7 +25,6 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -62,8 +60,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.healthindia360.app.sdui.SduiSource
-import com.healthindia360.app.sdui.SduiState
 import com.healthindia360.app.sync.SyncMenuUiState
 import com.healthindia360.app.sync.SyncStatus
 import com.healthindia360.app.ui.theme.HealthSpacing
@@ -77,21 +73,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Authoritative clinical Account & System ModalBottomSheet with full parity:
- * - Real local JSON backup export (`CreateDocument("application/json")`, zero storage permission!)
- *   completely separated from `Refresh Config` (`onRefreshSdui()`)
- * - Displays `cloudCopySizeLabel` (GZIP snapshot size)
- * - Default-on `Haptics` preference toggle wired to `LocalHapticsEnabled`
- * - Confirmed `Reset Medicine Data`, `Clear Cloud Copy`, and `Sign Out` dialogs
- * - Isolated SDUI / Remote Config diagnostics & malformed fallback verifier
+ * Clinical Account & Sync ModalBottomSheet:
+ * - Google account sign-in / switch / sign-out
+ * - One-tap Sync, local JSON Backup export, and Health Hub shortcut
+ * - Haptics and automatic cloud sync preferences
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun AccountSystemSheet(
     syncState: SyncMenuUiState,
-    sduiState: SduiState,
     authFeedback: DownAuthFeedbackEvent?,
-    isPullSyncParked: Boolean,
     hapticsEnabled: Boolean,
     @Suppress("UNUSED_PARAMETER") animationBudget: AnimationBudget,
     onDismiss: () -> Unit,
@@ -107,8 +98,6 @@ fun AccountSystemSheet(
     onFcmNudgeToggle: (Boolean) -> Unit,
     onHapticsToggle: (Boolean) -> Unit,
     onDismissAuthFeedback: () -> Unit,
-    onRefreshSdui: () -> Unit,
-    onTestMalformedSdui: () -> Unit,
     onOpenHealthHub: () -> Unit
 ) {
     val context = LocalContext.current
@@ -190,22 +179,11 @@ fun AccountSystemSheet(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = syncState.accountEmail ?: "Offline-first mode active",
+                        text = syncState.accountEmail ?: "Sign in with Google to sync across devices",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (isPullSyncParked) semantics.infoContainer else semantics.positiveContainer
-                ) {
-                    Text(
-                        text = if (isPullSyncParked) "Local-only pull" else "Sync active",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (isPullSyncParked) semantics.onInfoContainer else semantics.onPositiveContainer,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
             }
@@ -233,12 +211,15 @@ fun AccountSystemSheet(
                             color = colors.onSecondaryContainer,
                             modifier = Modifier.weight(1f)
                         )
-                        TextButton(onClick = onDismissAuthFeedback) { Text("OK") }
+                        TextButton(
+                            onClick = onDismissAuthFeedback,
+                            modifier = Modifier.heightIn(min = HealthSpacing.TouchTarget)
+                        ) { Text("OK") }
                     }
                 }
             }
 
-            // 3 Quick Action Tiles: Sync / Backup (real JSON export!) / Health
+            // 3 Quick Action Tiles: Sync / Backup / Health
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
@@ -248,7 +229,9 @@ fun AccountSystemSheet(
                     label = "Sync",
                     accent = colors.primary,
                     container = colors.primaryContainer,
-                    onClick = onSyncNowClick,
+                    onClick = {
+                        if (syncState.isSignedIn) onSyncNowClick() else onSignInClick()
+                    },
                     modifier = Modifier
                         .weight(1f)
                         .testTag("account_tile_sync")
@@ -330,7 +313,7 @@ fun AccountSystemSheet(
                 }
             }
 
-            // Sync status & GZIP snapshot size
+            // Sync status card (clean user-facing metrics only)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -340,25 +323,33 @@ fun AccountSystemSheet(
                     .padding(HealthSpacing.Lg),
                 verticalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
             ) {
+                val syncStatusText = when {
+                    !syncState.isSignedIn -> "Local only"
+                    syncState.status == SyncStatus.SYNCING -> "Syncing"
+                    syncState.status == SyncStatus.SYNCED -> "Synced"
+                    syncState.status == SyncStatus.OFFLINE -> "Offline"
+                    syncState.status == SyncStatus.ERROR -> "Sync error"
+                    else -> "Ready"
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Cloud sync status", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text("Cloud sync", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     if (syncState.status == SyncStatus.SYNCING) {
                         LoadingIndicator(modifier = Modifier.size(28.dp))
                     } else {
-                        Text(syncState.status.name, style = TabularMonoStyle, color = colors.onSurfaceVariant)
+                        Text(
+                            text = syncStatusText,
+                            style = TabularMonoStyle,
+                            color = colors.onSurfaceVariant,
+                            modifier = Modifier.testTag("account_sync_status_text")
+                        )
                     }
                 }
                 InfoKvRow("Last synced", syncState.lastSyncedLabel)
                 InfoKvRow("Pending changes", "${syncState.pendingChangesCount}")
-                InfoKvRow(
-                    "Cloud snapshot (GZIP)",
-                    syncState.cloudCopySizeLabel ?: "No cloud copy yet",
-                    valueTag = "account_cloud_gzip_size"
-                )
                 if (!syncState.errorMessage.isNullOrBlank()) {
                     Text(
                         text = syncState.errorMessage,
@@ -384,7 +375,7 @@ fun AccountSystemSheet(
                 )
                 HorizontalDivider(thickness = 1.dp, color = colors.outlineVariant)
                 SettingToggleRow(
-                    title = "Auto push sync",
+                    title = "Auto sync",
                     checked = syncState.autoSyncEnabled,
                     onCheckedChange = onAutoSyncToggle
                 )
@@ -396,88 +387,10 @@ fun AccountSystemSheet(
                 )
                 HorizontalDivider(thickness = 1.dp, color = colors.outlineVariant)
                 SettingToggleRow(
-                    title = "Sync nudge alerts",
+                    title = "Background sync alerts",
                     checked = syncState.fcmNudgeEnabled,
                     onCheckedChange = onFcmNudgeToggle
                 )
-            }
-
-            // Remote Config / SDUI Diagnostics (isolated from Backup!)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(colors.surfaceContainer)
-                    .border(1.dp, colors.outlineVariant, RoundedCornerShape(16.dp))
-                    .padding(HealthSpacing.Lg),
-                verticalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Settings,
-                            contentDescription = null,
-                            tint = colors.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text("Remote Config (SDUI)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (sduiState.diagnostics.source == SduiSource.FALLBACK_AFTER_INVALID) {
-                            semantics.cautionContainer
-                        } else {
-                            colors.surfaceContainerHigh
-                        }
-                    ) {
-                        Text(
-                            text = sduiState.diagnostics.source.label,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (sduiState.diagnostics.source == SduiSource.FALLBACK_AFTER_INVALID) {
-                                semantics.onCautionContainer
-                            } else {
-                                colors.onSurfaceVariant
-                            },
-                            modifier = Modifier
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                                .testTag("account_sdui_source_badge")
-                        )
-                    }
-                }
-                InfoKvRow("Schema version", "v${sduiState.diagnostics.schemaVersion}")
-                InfoKvRow("Fetch status", sduiState.diagnostics.lastFetchStatus)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
-                ) {
-                    OutlinedButton(
-                        onClick = onRefreshSdui,
-                        shapes = ButtonDefaults.shapes(),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = HealthSpacing.TouchTarget)
-                            .testTag("account_refresh_config_button")
-                    ) {
-                        Text("Refresh Config", maxLines = 1)
-                    }
-                    OutlinedButton(
-                        onClick = onTestMalformedSdui,
-                        shapes = ButtonDefaults.shapes(),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = HealthSpacing.TouchTarget)
-                            .testTag("account_sdui_test_fallback_button")
-                    ) {
-                        Text("Test Fallback", maxLines = 1)
-                    }
-                }
             }
 
             // Destructive actions behind confirmation dialogs
@@ -538,8 +451,8 @@ fun AccountSystemSheet(
     if (confirmClearCloud) {
         AlertDialog(
             onDismissRequest = { confirmClearCloud = false },
-            title = { Text("Clear cloud snapshot?") },
-            text = { Text("Removes your compressed cloud snapshot. Local data on this device stays untouched.") },
+            title = { Text("Clear cloud data?") },
+            text = { Text("Removes your synced cloud copy. Local data on this device stays untouched.") },
             confirmButton = {
                 Button(onClick = {
                     confirmClearCloud = false
@@ -556,7 +469,7 @@ fun AccountSystemSheet(
         AlertDialog(
             onDismissRequest = { confirmSignOut = false },
             title = { Text("Sign out?") },
-            text = { Text("You can continue using Health India 360 locally. Cloud push sync pauses until you sign in again.") },
+            text = { Text("You can continue using Health India 360 locally. Cloud sync pauses until you sign in again.") },
             confirmButton = {
                 Button(onClick = {
                     confirmSignOut = false

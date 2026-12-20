@@ -126,9 +126,9 @@ fun MedicationsWorkspace(
     var draftTime by rememberSaveable { mutableStateOf("08:30") }
     var draftNote by rememberSaveable { mutableStateOf("After food") }
 
-    var showAllDue by rememberSaveable { mutableStateOf(false) }
-    var showAllTaken by rememberSaveable { mutableStateOf(false) }
-    var showAllPaused by rememberSaveable { mutableStateOf(false) }
+    var showAllDue by rememberSaveable { mutableStateOf(true) }
+    var showAllTaken by rememberSaveable { mutableStateOf(true) }
+    var showAllPaused by rememberSaveable { mutableStateOf(true) }
     var notificationBanner by rememberSaveable { mutableStateOf<String?>(null) }
 
     val notifLauncher = rememberLauncherForActivityResult(
@@ -271,22 +271,25 @@ fun MedicationsWorkspace(
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = "${dueList.size} due · ${takenList.size} taken · ${pausedList.size} paused",
                             style = TabularMonoStyle,
                             color = colors.onSurfaceVariant
                         )
-                        Text(
-                            text = "Bills →",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.primary,
-                            modifier = Modifier
-                                .expressivePress(role = Role.Button, onClick = onJumpToBills)
-                                .padding(horizontal = 4.dp)
-                        )
+                        TextButton(
+                            onClick = onJumpToBills,
+                            modifier = Modifier.heightIn(min = HealthSpacing.TouchTarget)
+                        ) {
+                            Text(
+                                text = "Bills →",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.primary
+                            )
+                        }
                     }
                 }
             }

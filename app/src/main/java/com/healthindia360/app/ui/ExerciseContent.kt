@@ -2,6 +2,7 @@ package com.healthindia360.app.ui
 
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -386,7 +387,7 @@ private fun RoutineBuilderSheet(
                 onClick = {
                     hydration.add(HydrationPoint(HydrationType.INTERVAL, 15, null, 200))
                 },
-                modifier = Modifier.fillMaxWidth().height(44.dp),
+                modifier = Modifier.fillMaxWidth().height(48.dp),
                 shape = RoundedCornerShape(20.dp)
             ) {
                 Text("+ Add hydration point", fontWeight = FontWeight.SemiBold)
@@ -418,6 +419,10 @@ private fun HydrationPointEditor(
     onChange: (HydrationPoint) -> Unit,
     onRemove: () -> Unit
 ) {
+    var everyText by remember(point.type) { mutableStateOf((point.everyMinutes ?: 15).toString()) }
+    var offsetText by remember(point.type) { mutableStateOf(point.offsetMinutes?.toString().orEmpty()) }
+    var amountText by remember { mutableStateOf(point.amountMl.toString()) }
+
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
         shape = RoundedCornerShape(20.dp),
@@ -427,26 +432,44 @@ private fun HydrationPointEditor(
             modifier = Modifier.fillMaxWidth().padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                FilterChip(
-                    selected = point.type == HydrationType.BEFORE,
-                    onClick = { onChange(point.copy(type = HydrationType.BEFORE)) },
-                    label = { Text("Before") }
-                )
-                Spacer(Modifier.width(6.dp))
-                FilterChip(
-                    selected = point.type == HydrationType.INTERVAL,
-                    onClick = { onChange(point.copy(type = HydrationType.INTERVAL)) },
-                    label = { Text("Every min") }
-                )
-                Spacer(Modifier.width(6.dp))
-                FilterChip(
-                    selected = point.type == HydrationType.AFTER,
-                    onClick = { onChange(point.copy(type = HydrationType.AFTER)) },
-                    label = { Text("After") }
-                )
-                Spacer(Modifier.width(12.dp))
-                IconButton(onClick = onRemove, modifier = Modifier.size(36.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = point.type == HydrationType.BEFORE,
+                        onClick = { onChange(point.copy(type = HydrationType.BEFORE)) },
+                        label = { Text("Before") },
+                        modifier = Modifier.height(48.dp)
+                    )
+                    FilterChip(
+                        selected = point.type == HydrationType.INTERVAL,
+                        onClick = {
+                            onChange(
+                                point.copy(
+                                    type = HydrationType.INTERVAL,
+                                    everyMinutes = point.everyMinutes ?: 15
+                                )
+                            )
+                        },
+                        label = { Text("Every min") },
+                        modifier = Modifier.height(48.dp)
+                    )
+                    FilterChip(
+                        selected = point.type == HydrationType.AFTER,
+                        onClick = { onChange(point.copy(type = HydrationType.AFTER)) },
+                        label = { Text("After") },
+                        modifier = Modifier.height(48.dp)
+                    )
+                }
+                IconButton(onClick = onRemove, modifier = Modifier.size(48.dp)) {
                     Text("×", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.error)
                 }
             }
@@ -454,8 +477,14 @@ private fun HydrationPointEditor(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (point.type == HydrationType.INTERVAL) {
                     TextField(
-                        value = point.everyMinutes?.toString() ?: "15",
-                        onValueChange = { onChange(point.copy(everyMinutes = it.filter { c -> c.isDigit() }.take(3).toIntOrNull() ?: 15)) },
+                        value = everyText,
+                        onValueChange = { raw ->
+                            val digits = raw.filter { c -> c.isDigit() }.take(3)
+                            everyText = digits
+                            digits.toIntOrNull()?.takeIf { it > 0 }?.let { mins ->
+                                onChange(point.copy(everyMinutes = mins))
+                            }
+                        },
                         label = { Text("Every (min)") },
                         singleLine = true,
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
@@ -463,8 +492,12 @@ private fun HydrationPointEditor(
                     )
                 } else {
                     TextField(
-                        value = point.offsetMinutes?.toString() ?: "",
-                        onValueChange = { onChange(point.copy(offsetMinutes = it.filter { c -> c.isDigit() }.take(3).toIntOrNull())) },
+                        value = offsetText,
+                        onValueChange = { raw ->
+                            val digits = raw.filter { c -> c.isDigit() }.take(3)
+                            offsetText = digits
+                            onChange(point.copy(offsetMinutes = digits.toIntOrNull()))
+                        },
                         label = { Text("Offset (min, optional)") },
                         singleLine = true,
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
@@ -472,8 +505,14 @@ private fun HydrationPointEditor(
                     )
                 }
                 TextField(
-                    value = point.amountMl.toString(),
-                    onValueChange = { onChange(point.copy(amountMl = it.filter { c -> c.isDigit() }.take(3).toIntOrNull() ?: point.amountMl)) },
+                    value = amountText,
+                    onValueChange = { raw ->
+                        val digits = raw.filter { c -> c.isDigit() }.take(4)
+                        amountText = digits
+                        digits.toIntOrNull()?.takeIf { it in 1..2000 }?.let { ml ->
+                            onChange(point.copy(amountMl = ml))
+                        }
+                    },
                     label = { Text("ml") },
                     singleLine = true,
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),

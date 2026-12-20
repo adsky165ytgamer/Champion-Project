@@ -210,7 +210,7 @@ fun EntryRow(
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
                     labelColor = MaterialTheme.colorScheme.onSecondaryContainer
                 ),
-                modifier = Modifier.height(44.dp)
+                modifier = Modifier.height(48.dp)
             )
             IconButton(
                 onClick = onDelete,

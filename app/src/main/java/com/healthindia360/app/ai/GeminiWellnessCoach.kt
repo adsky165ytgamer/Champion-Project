@@ -177,6 +177,37 @@ class GeminiWellnessCoach {
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
     }
 
+    private val insightsOrchestrator: com.projectdown.stack.ai.DownCloudAiOrchestrator by lazy {
+        com.projectdown.stack.ai.DownCloudAiOrchestrator(
+            transport = object : com.projectdown.stack.ai.DownAiTransport {
+                override suspend fun generate(
+                    modelName: String,
+                    request: com.projectdown.stack.ai.DownAiRequest
+                ): String {
+                    val model = if (modelName == PRIMARY_MODEL_NAME) {
+                        primaryInsightsModel
+                    } else {
+                        fallbackInsightsModel
+                    }
+                    val buffer = StringBuilder()
+                    model.generateContentStream(request.prompt).collect { chunk ->
+                        val delta = chunk.text
+                        if (!delta.isNullOrEmpty()) {
+                            buffer.append(delta)
+                        }
+                    }
+                    return buffer.toString()
+                }
+            },
+            config = com.projectdown.stack.ai.DownAiModelConfig(
+                primaryModel = PRIMARY_MODEL_NAME,
+                fallbackModel = FALLBACK_MODEL_NAME,
+                primaryTimeoutMs = PRIMARY_TIMEOUT_MS,
+                fallbackTimeoutMs = FALLBACK_TIMEOUT_MS
+            )
+        )
+    }
+
     suspend fun generateStructuredInsights(
         snapshot: DailyWellnessSnapshot,
         baseReport: InsightsReport,
@@ -197,25 +228,26 @@ class GeminiWellnessCoach {
             }
         }
 
-        val jsonString = runWithFallback(
-            primary = primaryInsightsModel,
-            fallback = fallbackInsightsModel
-        ) { model ->
-            val buffer = StringBuilder()
-            model.generateContentStream(prompt).collect { chunk ->
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) {
-                    buffer.append(delta)
-                }
+        val outcome = insightsOrchestrator.executeStructured(
+            request = com.projectdown.stack.ai.DownAiRequest(
+                prompt = prompt,
+                expectJson = true
+            )
+        ) { rawJson ->
+            runCatching { JSONObject(rawJson) }.getOrNull()
+        }
+
+        val obj = when (outcome) {
+            is com.projectdown.stack.ai.DownAiCallOutcome.Success -> outcome.value
+            is com.projectdown.stack.ai.DownAiCallOutcome.Fallback -> {
+                Log.w(TAG, "Insights fell back to ${outcome.modelUsed}: ${outcome.primaryError}")
+                outcome.value
             }
-            buffer.toString()
+            is com.projectdown.stack.ai.DownAiCallOutcome.Error -> {
+                throw IllegalStateException("Gemini insights failed: ${outcome.reason}")
+            }
         }
 
-        if (jsonString.isBlank()) {
-            throw IllegalStateException("Gemini returned an empty response for daily insights.")
-        }
-
-        val obj = JSONObject(jsonString)
         val headline = obj.optString("headline").trim().take(120)
         val summary = obj.optString("summary").trim().take(420)
         val tipsArray = obj.optJSONArray("tips")

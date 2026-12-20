@@ -5,6 +5,7 @@ import android.util.Log
 import com.google.firebase.FirebaseApp
 import com.google.firebase.remoteconfig.FirebaseRemoteConfig
 import com.google.firebase.remoteconfig.FirebaseRemoteConfigSettings
+import com.healthindia360.app.BuildConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -69,25 +70,24 @@ class SduiRemoteConfigRepository(
     @Volatile
     private var defaultsConfigured = false
 
-    private fun ensureConfigured(): FirebaseRemoteConfig? {
+    private suspend fun ensureConfigured(): FirebaseRemoteConfig? {
         val rc = remoteConfigProvider() ?: return null
         if (!defaultsConfigured) {
-            runCatching {
-                val settings = FirebaseRemoteConfigSettings.Builder()
-                    .setMinimumFetchIntervalInSeconds(DEFAULT_MIN_FETCH_INTERVAL_SECONDS)
-                    .setFetchTimeoutInSeconds(FETCH_TIMEOUT_SECONDS)
-                    .build()
-                rc.setConfigSettingsAsync(settings)
-                rc.setDefaultsAsync(
-                    mapOf(
-                        SduiDefaults.REMOTE_CONFIG_KEY to defaultPayloadJson,
-                        KEY_PULL_SYNC_PARKED to true,
-                        KEY_SDUI_ENABLED to true,
-                        KEY_MAPS_ZERO_BILLING_FALLBACK to true
-                    )
+            val minInterval = if (BuildConfig.DEBUG) DEBUG_MIN_FETCH_INTERVAL_SECONDS else DEFAULT_MIN_FETCH_INTERVAL_SECONDS
+            val settings = FirebaseRemoteConfigSettings.Builder()
+                .setMinimumFetchIntervalInSeconds(minInterval)
+                .setFetchTimeoutInSeconds(FETCH_TIMEOUT_SECONDS)
+                .build()
+            rc.setConfigSettingsAsync(settings).await()
+            rc.setDefaultsAsync(
+                mapOf(
+                    SduiDefaults.REMOTE_CONFIG_KEY to defaultPayloadJson,
+                    KEY_PULL_SYNC_PARKED to true,
+                    KEY_SDUI_ENABLED to true,
+                    KEY_MAPS_ZERO_BILLING_FALLBACK to true
                 )
-                defaultsConfigured = true
-            }
+            ).await()
+            defaultsConfigured = true
         }
         return rc
     }
@@ -146,23 +146,33 @@ class SduiRemoteConfigRepository(
                 return next
             }
 
-            val rawJson = rc.getString(SduiDefaults.REMOTE_CONFIG_KEY)
+            val configValue = rc.getValue(SduiDefaults.REMOTE_CONFIG_KEY)
+            val isFromRemote = configValue.source == FirebaseRemoteConfig.VALUE_SOURCE_REMOTE
+            val rawJson = configValue.asString()
             val validation = SduiValidator.parseAndValidate(rawJson)
             val next = when (validation) {
-                is SduiValidationResult.Valid -> SduiState(
-                    payload = validation.payload,
-                    diagnostics = SduiDiagnostics(
-                        source = SduiSource.REMOTE_CONFIG,
-                        schemaVersion = validation.payload.schemaVersion,
-                        layoutPreset = validation.payload.layoutPreset,
-                        componentCount = validation.payload.components.size,
-                        lastFetchStatus = "Activated (${validation.payload.components.size} components)",
-                        fallbackReason = null,
-                        lastFetchEpochMs = System.currentTimeMillis(),
-                        featureFlags = flags
-                    ),
-                    isFetching = false
-                )
+                is SduiValidationResult.Valid -> {
+                    val resolvedSource = if (isFromRemote) SduiSource.REMOTE_CONFIG else SduiSource.LOCAL_COMPILED_DEFAULT
+                    val statusMsg = if (isFromRemote) {
+                        "Activated (${validation.payload.components.size} components)"
+                    } else {
+                        "Local default (publish ${SduiDefaults.REMOTE_CONFIG_KEY} in Console)"
+                    }
+                    SduiState(
+                        payload = validation.payload,
+                        diagnostics = SduiDiagnostics(
+                            source = resolvedSource,
+                            schemaVersion = validation.payload.schemaVersion,
+                            layoutPreset = validation.payload.layoutPreset,
+                            componentCount = validation.payload.components.size,
+                            lastFetchStatus = statusMsg,
+                            fallbackReason = null,
+                            lastFetchEpochMs = System.currentTimeMillis(),
+                            featureFlags = flags
+                        ),
+                        isFetching = false
+                    )
+                }
                 is SduiValidationResult.Fallback -> {
                     Log.w(TAG, "SDUI fallback activated: ${validation.reason}")
                     SduiState(
@@ -232,6 +242,7 @@ class SduiRemoteConfigRepository(
 
     companion object {
         private const val TAG = "SduiRemoteConfig"
+        private const val DEBUG_MIN_FETCH_INTERVAL_SECONDS = 60L
         private const val DEFAULT_MIN_FETCH_INTERVAL_SECONDS = 43_200L // 12h (Spark plan friendly)
         private const val FETCH_TIMEOUT_SECONDS = 8L
         private const val KEY_SDUI_ENABLED = "hi360_sdui_enabled"

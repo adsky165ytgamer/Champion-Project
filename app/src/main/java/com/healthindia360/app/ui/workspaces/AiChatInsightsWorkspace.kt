@@ -168,34 +168,17 @@ fun AiChatInsightsWorkspace(
                     .testTag("insights_hero_card"),
                 verticalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text(
-                            text = state.report.statusLabel,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = colors.onSurfaceVariant
-                        )
-                        Text(
-                            text = "${state.report.readinessScore}/100",
-                            style = KpiNumericStyle,
-                            color = colors.primary
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = colors.surfaceContainerHigh
-                    ) {
-                        Text(
-                            text = state.report.source.name.replace("_", " "),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
+                Column {
+                    Text(
+                        text = state.report.statusLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.onSurfaceVariant
+                    )
+                    Text(
+                        text = "${state.report.readinessScore}/100",
+                        style = KpiNumericStyle,
+                        color = colors.primary
+                    )
                 }
 
                 if (isAiActive) {

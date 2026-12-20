@@ -40,4 +40,24 @@ class PermissionBridge(
                 ContextCompat.checkSelfPermission(context, androidPerm) != PackageManager.PERMISSION_GRANTED
             }
             .toTypedArray()
+
+    /**
+     * Checks Android 13+ runtime notification permission (`POST_NOTIFICATIONS`).
+     * Always returns `true` on API < 33 where notifications are install-time granted.
+     */
+    fun canPostNotifications(): Boolean {
+        if (apiLevel < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(
+            context,
+            android.Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    /** Returns the Android runtime permission array required to post notifications on this API level. */
+    fun notificationPermissions(): Array<String> =
+        if (apiLevel >= Build.VERSION_CODES.TIRAMISU) {
+            arrayOf(android.Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            emptyArray()
+        }
 }

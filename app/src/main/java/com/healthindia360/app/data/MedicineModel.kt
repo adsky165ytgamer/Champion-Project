@@ -32,7 +32,8 @@ data class MedicineReminder(
     val scheduleNote: String,
     val enabled: Boolean = true,
     val takenToday: Boolean = false,
-    val snoozedUntilMillis: Long = 0L
+    val snoozedUntilMillis: Long = 0L,
+    val takenDate: String = ""
 )
 
 /** Nearby pharmacy entry (live area or verified fallback demo listing). */

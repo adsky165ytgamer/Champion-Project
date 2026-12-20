@@ -267,6 +267,18 @@ private fun SduiIcon(iconKey: String, tint: Color) {
             tint = tint,
             modifier = Modifier.size(20.dp)
         )
+        "water", "hydration" -> Icon(
+            painter = painterResource(R.drawable.ic_nav_water),
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(20.dp)
+        )
+        "steps", "activity" -> Icon(
+            painter = painterResource(R.drawable.ic_nav_exercise),
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(20.dp)
+        )
         else -> Icon(
             imageVector = Icons.Filled.Info,
             contentDescription = null,

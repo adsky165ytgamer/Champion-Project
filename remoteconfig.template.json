@@ -1,0 +1,32 @@
+{
+  "parameters": {
+    "hi360_sdui_enabled": {
+      "defaultValue": {
+        "value": "true"
+      },
+      "description": "Master kill-switch for Server-Driven UI on Home Command Center.",
+      "valueType": "BOOLEAN"
+    },
+    "hi360_pull_sync_parked": {
+      "defaultValue": {
+        "value": "true"
+      },
+      "description": "Keeps cross-device pull sync parked in local-only mode when true.",
+      "valueType": "BOOLEAN"
+    },
+    "hi360_maps_zero_billing_fallback": {
+      "defaultValue": {
+        "value": "true"
+      },
+      "description": "Enables zero-billing local pharmacy lookup fallback.",
+      "valueType": "BOOLEAN"
+    },
+    "hi360_command_sdui_v1": {
+      "defaultValue": {
+        "value": "{\"schemaVersion\":1,\"layoutPreset\":\"command_center_v1\",\"components\":[{\"id\":\"remote_checkin_banner\",\"type\":\"insight_callout\",\"props\":{\"title\":\"Daily Wellness Check\",\"subtitle\":\"Stay hydrated and verify today's scheduled doses.\",\"badge\":\"LIVE RC\",\"tone\":\"mint\",\"icon\":\"pill\",\"ctaLabel\":\"Meds\",\"dismissible\":false},\"actionId\":\"open_reminders\"}]}"
+      },
+      "description": "Declarative SDUI payload rendered on Home Command Center (schemaVersion=1).",
+      "valueType": "JSON"
+    }
+  }
+}
