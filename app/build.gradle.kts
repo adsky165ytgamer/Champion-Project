@@ -33,8 +33,8 @@ android {
         applicationId = "com.healthindia360.app"
         minSdk = 26
         targetSdk = configuredTargetSdk
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "3"
 
         // Chaquopy: bundle Python 3.11 inside the APK for the target ABIs
         ndk {

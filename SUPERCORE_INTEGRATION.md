@@ -19,9 +19,9 @@ Each Health India 360 release must attach `supercore_app_update_metadata.json` w
 ```json
 {
   "packageName": "com.healthindia360.app",
-  "versionCode": 2,
+  "versionCode": 3,
   "minSdk": 26,
-  "apkUrl": "https://github.com/adsky165ytgamer/Champion-Project/releases/download/v1.1.0/HealthIndia360-release.apk"
+  "apkUrl": "https://github.com/adsky165ytgamer/Champion-Project/releases/download/v3/HealthIndia360-release.apk"
 }
 ```
 
