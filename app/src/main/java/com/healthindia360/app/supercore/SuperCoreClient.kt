@@ -42,6 +42,7 @@ class SuperCoreClient(
             connector = ISuperCoreConnector.Stub.asInterface(service)
             runCatching {
                 connector?.registerAndCheckUpdate(HEALTH_REPOSITORY_URL, callback)
+                connector?.onAppSessionStart()
             }.onFailure {
                 Log.w(TAG, "SuperCore registration failed", it)
                 onStatus(Status(context.packageName, STATE_ERROR, it.message ?: "Registration failed"))
