@@ -1,0 +1,501 @@
+name: Secure APK Build
+
+# Hardened CI/CD workflow for Health India 360:
+# - Least-privilege permissions (no write access during build/test jobs)
+# - Untrusted PRs never access release signing secrets
+# - Gradle wrapper checksum validation before executing ./gradlew
+# - Release signing fails closed unless all SUITE_* GitHub Secrets are present
+# - Temporary keystores live under $RUNNER_TEMP (0600) and are shredded in always()
+# - APK signature, SuperCore metadata, and SHA-256 checksums are verified before upload
+# - Tip: optionally pin each `uses:` action to a full commit SHA via Dependabot/Renovate.
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: "APK build type (release requires SUITE_* signing secrets)"
+        type: choice
+        default: release
+        options:
+          - release
+          - debug
+      abi_mode:
+        description: "Target ABI filter mode (down.abi)"
+        type: choice
+        default: 64bit
+        options:
+          - 64bit
+          - universal
+          - 32bit
+      target_sdk:
+        description: "Target Android SDK (30-37)"
+        type: string
+        default: "35"
+      run_tests:
+        description: "Run unit tests before assembling APK"
+        type: boolean
+        default: true
+  push:
+    branches:
+      - main
+    tags:
+      - "v*.*.*"
+  pull_request:
+    branches:
+      - main
+
+permissions: {}
+
+concurrency:
+  group: secure-apk-build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  JAVA_VERSION: "17"
+  PYTHON_VERSION: "3.11"
+  ANDROID_COMPILE_SDK: "36"
+  ANDROID_BUILD_TOOLS: "35.0.0"
+
+jobs:
+  verify:
+    name: Verify & Unit Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    if: >-
+      github.event_name != 'workflow_dispatch' ||
+      inputs.run_tests
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: Set up Python 3.11 (Chaquopy)
+        id: setup-python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Set up Android SDK packages
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-36 build-tools;35.0.0 platform-tools"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+
+      - name: Ensure google-services.json exists
+        shell: bash
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          CREATED=false
+          if [[ ! -f app/google-services.json ]]; then
+            if [[ -z "${GOOGLE_SERVICES_JSON_BASE64:-}" ]]; then
+              echo "::error::app/google-services.json is missing and GOOGLE_SERVICES_JSON_BASE64 secret is not configured."
+              exit 1
+            fi
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > app/google-services.json
+            CREATED=true
+          fi
+          echo "CREATED_GOOGLE_SERVICES=$CREATED" >> "$GITHUB_ENV"
+
+      - name: Validate SuperCore metadata consistency
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import re
+          from pathlib import Path
+
+          gradle_text = Path("app/build.gradle.kts").read_text(encoding="utf-8")
+          meta = json.loads(Path("supercore_app_update_metadata.json").read_text(encoding="utf-8"))
+
+          app_id = re.search(r'applicationId\s*=\s*"([^"]+)"', gradle_text)
+          version_code = re.search(r'\bversionCode\s*=\s*(\d+)', gradle_text)
+          min_sdk = re.search(r'\bminSdk\s*=\s*(\d+)', gradle_text)
+
+          if not (app_id and version_code and min_sdk):
+              raise SystemExit("Failed to parse applicationId/versionCode/minSdk from app/build.gradle.kts")
+
+          assert meta.get("packageName") == app_id.group(1), (
+              f"packageName mismatch: {meta.get('packageName')} != {app_id.group(1)}"
+          )
+          assert int(meta.get("versionCode", -1)) == int(version_code.group(1)), (
+              f"versionCode mismatch: {meta.get('versionCode')} != {version_code.group(1)}"
+          )
+          assert int(meta.get("minSdk", -1)) == int(min_sdk.group(1)), (
+              f"minSdk mismatch: {meta.get('minSdk')} != {min_sdk.group(1)}"
+          )
+          apk_url = str(meta.get("apkUrl", ""))
+          assert apk_url.startswith("https://"), f"apkUrl must use HTTPS: {apk_url}"
+          print(f"Verified SuperCore metadata for {app_id.group(1)} (versionCode={version_code.group(1)})")
+          PY
+
+      - name: Run unit tests and compile debug sources
+        shell: bash
+        env:
+          CHAQUOPY_BUILD_PYTHON: ${{ steps.setup-python.outputs.python-path }}
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew :app:testDebugUnitTest :app:compileDebugKotlin --no-daemon --stacktrace
+
+      - name: Clean up temporary CI files
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${CREATED_GOOGLE_SERVICES:-false}" == "true" ]]; then
+            shred -u app/google-services.json 2>/dev/null || rm -f app/google-services.json
+          fi
+
+  build-apk:
+    name: Build & Verify APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    needs: verify
+    if: >-
+      always() &&
+      github.event_name != 'pull_request' &&
+      (needs.verify.result == 'success' || needs.verify.result == 'skipped')
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Resolve and validate build parameters
+        id: params
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref }}
+          INPUT_BUILD_TYPE: ${{ inputs.build_type }}
+          INPUT_ABI_MODE: ${{ inputs.abi_mode }}
+          INPUT_TARGET_SDK: ${{ inputs.target_sdk }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            BUILD_TYPE="$INPUT_BUILD_TYPE"
+            ABI_MODE="$INPUT_ABI_MODE"
+            TARGET_SDK="$INPUT_TARGET_SDK"
+          elif [[ "$REF_NAME" == refs/tags/v* ]]; then
+            BUILD_TYPE="release"
+            ABI_MODE="64bit"
+            TARGET_SDK="35"
+          else
+            # Branch pushes to main build debug APKs so CI succeeds without unlocking release keys.
+            BUILD_TYPE="debug"
+            ABI_MODE="64bit"
+            TARGET_SDK="35"
+          fi
+
+          case "$BUILD_TYPE" in
+            release|debug) ;;
+            *) echo "::error::Invalid build_type: $BUILD_TYPE"; exit 1 ;;
+          esac
+          case "$ABI_MODE" in
+            64bit|32bit|universal) ;;
+            *) echo "::error::Invalid abi_mode: $ABI_MODE"; exit 1 ;;
+          esac
+          if ! [[ "$TARGET_SDK" =~ ^[0-9]+$ ]] || (( TARGET_SDK < 30 || TARGET_SDK > 37 )); then
+            echo "::error::Invalid target_sdk: $TARGET_SDK (must be 30-37)"
+            exit 1
+          fi
+
+          {
+            echo "build_type=$BUILD_TYPE"
+            echo "abi_mode=$ABI_MODE"
+            echo "target_sdk=$TARGET_SDK"
+          } >> "$GITHUB_OUTPUT"
+          echo "Resolved build: type=$BUILD_TYPE abi=$ABI_MODE targetSdk=$TARGET_SDK"
+
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: Set up Python 3.11 (Chaquopy)
+        id: setup-python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Set up Android SDK packages
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-36 build-tools;35.0.0 platform-tools"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
+      - name: Prepare signing credentials safely
+        shell: bash
+        env:
+          BUILD_TYPE: ${{ steps.params.outputs.build_type }}
+          SUITE_KEYSTORE_BASE64: ${{ secrets.SUITE_KEYSTORE_BASE64 }}
+          SUITE_KEYSTORE_PASSWORD: ${{ secrets.SUITE_KEYSTORE_PASSWORD }}
+          SUITE_KEY_ALIAS: ${{ secrets.SUITE_KEY_ALIAS }}
+          SUITE_KEY_PASSWORD: ${{ secrets.SUITE_KEY_PASSWORD }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+
+          CREATED_GS=false
+          if [[ ! -f app/google-services.json ]]; then
+            if [[ -z "${GOOGLE_SERVICES_JSON_BASE64:-}" ]]; then
+              echo "::error::app/google-services.json is missing and GOOGLE_SERVICES_JSON_BASE64 secret is not configured."
+              exit 1
+            fi
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > app/google-services.json
+            CREATED_GS=true
+          fi
+          echo "CREATED_GOOGLE_SERVICES=$CREATED_GS" >> "$GITHUB_ENV"
+
+          CREATED_DEBUG_KS=false
+          if [[ "$BUILD_TYPE" == "release" ]]; then
+            missing=()
+            [[ -z "${SUITE_KEYSTORE_BASE64:-}" ]] && missing+=("SUITE_KEYSTORE_BASE64")
+            [[ -z "${SUITE_KEYSTORE_PASSWORD:-}" ]] && missing+=("SUITE_KEYSTORE_PASSWORD")
+            [[ -z "${SUITE_KEY_ALIAS:-}" ]] && missing+=("SUITE_KEY_ALIAS")
+            [[ -z "${SUITE_KEY_PASSWORD:-}" ]] && missing+=("SUITE_KEY_PASSWORD")
+            if (( ${#missing[@]} > 0 )); then
+              echo "::error::Refusing unsigned/fallback release build. Missing GitHub Secrets: ${missing[*]}"
+              exit 1
+            fi
+
+            SIGNING_DIR="$RUNNER_TEMP/signing"
+            mkdir -p "$SIGNING_DIR"
+            chmod 700 "$SIGNING_DIR"
+            KEYSTORE_PATH="$SIGNING_DIR/release.jks"
+            printf '%s' "$SUITE_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+            chmod 600 "$KEYSTORE_PATH"
+
+            # Verify keystore integrity and alias without printing secret values.
+            keytool -list \
+              -keystore "$KEYSTORE_PATH" \
+              -storepass:env SUITE_KEYSTORE_PASSWORD \
+              -alias "$SUITE_KEY_ALIAS" >/dev/null
+
+            echo "SUITE_KEYSTORE_FILE=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+          else
+            if [[ ! -f debug.keystore ]]; then
+              if [[ -f debug.keystore.base64 ]]; then
+                tr -d '\r\n' < debug.keystore.base64 | base64 --decode > debug.keystore
+                chmod 600 debug.keystore
+                CREATED_DEBUG_KS=true
+              else
+                echo "::error::debug.keystore and debug.keystore.base64 are both missing."
+                exit 1
+              fi
+            fi
+          fi
+          echo "CREATED_DEBUG_KEYSTORE=$CREATED_DEBUG_KS" >> "$GITHUB_ENV"
+
+      - name: Compile signed APK
+        shell: bash
+        env:
+          BUILD_TYPE: ${{ steps.params.outputs.build_type }}
+          ABI_MODE: ${{ steps.params.outputs.abi_mode }}
+          TARGET_SDK: ${{ steps.params.outputs.target_sdk }}
+          CHAQUOPY_BUILD_PYTHON: ${{ steps.setup-python.outputs.python-path }}
+          SUITE_KEYSTORE_PASSWORD: ${{ secrets.SUITE_KEYSTORE_PASSWORD }}
+          SUITE_KEY_ALIAS: ${{ secrets.SUITE_KEY_ALIAS }}
+          SUITE_KEY_PASSWORD: ${{ secrets.SUITE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          if [[ "$BUILD_TYPE" == "release" ]]; then
+            TASK=":app:assembleRelease"
+          else
+            TASK=":app:assembleDebug"
+          fi
+          ./gradlew "$TASK" \
+            "-Pdown.abi=$ABI_MODE" \
+            "-Pdown.targetSdk=$TARGET_SDK" \
+            --no-daemon \
+            --stacktrace
+
+      - name: Verify APK signature, metadata, and SHA-256 checksums
+        shell: bash
+        env:
+          BUILD_TYPE: ${{ steps.params.outputs.build_type }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          DIST_DIR="$RUNNER_TEMP/dist"
+          rm -rf "$DIST_DIR"
+          mkdir -p "$DIST_DIR"
+
+          if [[ "$BUILD_TYPE" == "release" ]]; then
+            SRC_APK="app/build/outputs/apk/release/app-release.apk"
+            OUT_APK="$DIST_DIR/HealthIndia360-release.apk"
+          else
+            SRC_APK="app/build/outputs/apk/debug/app-debug.apk"
+            OUT_APK="$DIST_DIR/HealthIndia360-debug.apk"
+          fi
+
+          if [[ ! -f "$SRC_APK" ]]; then
+            echo "::error::Expected APK not found at $SRC_APK"
+            exit 1
+          fi
+          cp "$SRC_APK" "$OUT_APK"
+
+          ANDROID_SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          APKSIGNER="$ANDROID_SDK_DIR/build-tools/$ANDROID_BUILD_TOOLS/apksigner"
+          if [[ ! -x "$APKSIGNER" ]]; then
+            echo "::error::apksigner not found at $APKSIGNER"
+            exit 1
+          fi
+          VERIFY_OUT="$("$APKSIGNER" verify --verbose --print-certs "$OUT_APK")"
+          echo "$VERIFY_OUT"
+
+          if [[ "$BUILD_TYPE" == "release" ]]; then
+            if grep -qi "CN=Android Debug" <<< "$VERIFY_OUT"; then
+              echo "::error::Release APK is signed with a debug certificate!"
+              exit 1
+            fi
+            if [[ "$EVENT_NAME" == "push" && "$REF_NAME" == v* ]]; then
+              VERSION_NAME="$(python3 -c 'import re, pathlib; m=re.search(r"versionName\s*=\s*\"([^\"]+)\"", pathlib.Path("app/build.gradle.kts").read_text()); print(m.group(1) if m else "")')"
+              if [[ "$REF_NAME" != "v$VERSION_NAME" ]]; then
+                echo "::error::Release tag ($REF_NAME) does not match versionName (v$VERSION_NAME)"
+                exit 1
+              fi
+            fi
+            cp supercore_app_update_metadata.json "$DIST_DIR/supercore_app_update_metadata.json"
+          fi
+
+          SUMS_TMP="$RUNNER_TEMP/SHA256SUMS.txt"
+          rm -f "$SUMS_TMP"
+          (
+            cd "$DIST_DIR"
+            sha256sum ./* > "$SUMS_TMP"
+          )
+          mv "$SUMS_TMP" "$DIST_DIR/SHA256SUMS.txt"
+          cat "$DIST_DIR/SHA256SUMS.txt"
+
+      - name: Validate SuperCore metadata (release)
+        if: steps.params.outputs.build_type == 'release'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import re
+          from pathlib import Path
+
+          gradle_text = Path("app/build.gradle.kts").read_text(encoding="utf-8")
+          meta = json.loads(Path("supercore_app_update_metadata.json").read_text(encoding="utf-8"))
+
+          app_id = re.search(r'applicationId\s*=\s*"([^"]+)"', gradle_text)
+          version_code = re.search(r'\bversionCode\s*=\s*(\d+)', gradle_text)
+          min_sdk = re.search(r'\bminSdk\s*=\s*(\d+)', gradle_text)
+
+          if not (app_id and version_code and min_sdk):
+              raise SystemExit("Failed to parse applicationId/versionCode/minSdk from app/build.gradle.kts")
+
+          assert meta.get("packageName") == app_id.group(1), "packageName mismatch"
+          assert int(meta.get("versionCode", -1)) == int(version_code.group(1)), "versionCode mismatch"
+          assert int(meta.get("minSdk", -1)) == int(min_sdk.group(1)), "minSdk mismatch"
+          assert str(meta.get("apkUrl", "")).startswith("https://"), "apkUrl must use HTTPS"
+          print(f"Verified SuperCore metadata for {app_id.group(1)} (versionCode={version_code.group(1)})")
+          PY
+
+      - name: Upload verified APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: HealthIndia360-${{ steps.params.outputs.build_type }}-apk
+          path: ${{ runner.temp }}/dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Shred temporary signing secrets and files
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "${SUITE_KEYSTORE_FILE:-}" && -f "${SUITE_KEYSTORE_FILE}" ]]; then
+            shred -u "$SUITE_KEYSTORE_FILE" 2>/dev/null || rm -f "$SUITE_KEYSTORE_FILE"
+          fi
+          rm -rf "$RUNNER_TEMP/signing"
+          if [[ "${CREATED_GOOGLE_SERVICES:-false}" == "true" ]]; then
+            shred -u app/google-services.json 2>/dev/null || rm -f app/google-services.json
+          fi
+          if [[ "${CREATED_DEBUG_KEYSTORE:-false}" == "true" ]]; then
+            shred -u debug.keystore 2>/dev/null || rm -f debug.keystore
+          fi
+
+  publish-release:
+    name: Publish Signed GitHub Release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    needs: build-apk
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: HealthIndia360-release-apk
+          path: ${{ runner.temp }}/release-dist
+
+      - name: Verify checksums before publishing
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/release-dist"
+          sha256sum -c SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/release-dist"
+          if gh release view "$TAG_NAME" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" \
+              HealthIndia360-release.apk \
+              supercore_app_update_metadata.json \
+              SHA256SUMS.txt \
+              --repo "$REPO" \
+              --clobber
+          else
+            gh release create "$TAG_NAME" \
+              HealthIndia360-release.apk \
+              supercore_app_update_metadata.json \
+              SHA256SUMS.txt \
+              --repo "$REPO" \
+              --title "Health India 360 $TAG_NAME" \
+              --generate-notes
+          fi
