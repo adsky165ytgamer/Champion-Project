@@ -64,9 +64,9 @@
 # ---- Firebase AI Logic & App Check release hardening ------------------------
 -keep class com.google.firebase.ai.** { *; }
 -keep class com.google.firebase.appcheck.** { *; }
--keep class com.google.android.recaptcha.** { *; }
+-keep class com.google.android.play.core.integrity.** { *; }
 -dontwarn com.google.firebase.ai.**
--dontwarn com.google.android.recaptcha.**
+-dontwarn com.google.android.play.core.integrity.**
 
 # ---- Cloud Sync, kotlinx.serialization, Credential Manager, Google ID & Firebase Auth/Sync ----
 -keep class com.healthindia360.app.sync.** { *; }

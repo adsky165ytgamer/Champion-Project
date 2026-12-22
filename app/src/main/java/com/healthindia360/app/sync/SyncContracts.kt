@@ -12,6 +12,7 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Source
 import com.google.firebase.storage.FirebaseStorage
 import com.google.firebase.storage.StorageException
+import com.healthindia360.app.ai.ensureAppCheckConfigured
 import com.projectdown.stack.core.DownOutboxState
 import com.projectdown.stack.optimizer.DownSnapshotStreamer
 import kotlinx.coroutines.CancellationException
@@ -521,9 +522,11 @@ class FirebaseSyncTransport(
         fun ensureFirebaseApp(context: Context?): FirebaseApp {
             val ctx = context?.applicationContext
             if (ctx != null) {
-                return FirebaseApp.getApps(ctx).firstOrNull()
+                val app = FirebaseApp.getApps(ctx).firstOrNull()
                     ?: FirebaseApp.initializeApp(ctx)
                     ?: error("FirebaseApp could not be initialized. Check google-services.json.")
+                ensureAppCheckConfigured(ctx)
+                return app
             }
             return FirebaseApp.getInstance()
         }

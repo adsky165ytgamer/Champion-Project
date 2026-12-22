@@ -6,6 +6,7 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.remoteconfig.FirebaseRemoteConfig
 import com.google.firebase.remoteconfig.FirebaseRemoteConfigSettings
 import com.healthindia360.app.BuildConfig
+import com.healthindia360.app.ai.ensureAppCheckConfigured
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -52,8 +53,11 @@ class SduiRemoteConfigRepository(
     private val remoteConfigProvider: (() -> FirebaseRemoteConfig?) = {
         runCatching {
             val ctx = appContext?.applicationContext
-            if (ctx != null && FirebaseApp.getApps(ctx).isEmpty()) {
-                FirebaseApp.initializeApp(ctx)
+            if (ctx != null) {
+                if (FirebaseApp.getApps(ctx).isEmpty()) {
+                    FirebaseApp.initializeApp(ctx)
+                }
+                ensureAppCheckConfigured(ctx)
             }
             FirebaseRemoteConfig.getInstance()
         }.getOrNull()

@@ -2,6 +2,8 @@ package com.healthindia360.app
 
 import android.app.Application
 import android.content.ComponentCallbacks2
+import com.healthindia360.app.ai.configureAppCheck
+import com.healthindia360.app.ai.ensureFirebaseAppInitialized
 import com.healthindia360.app.data.UiPreferences
 import com.healthindia360.app.sdui.SduiRemoteConfigRepository
 import com.healthindia360.app.sync.FirebaseAuthGateway
@@ -68,6 +70,12 @@ class HealthIndia360App : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        ensureFirebaseAppInitialized(this)
+        if (!BuildConfig.DEBUG) {
+            // Release builds have no launch-intent debug token; install Play Integrity immediately
+            // so background FCM/services also have App Check installed before any Firebase call.
+            configureAppCheck(this, null)
+        }
         downOptimizer = DownOptimizer(this)
         downAiPool = DownSharedAiPool(this, downOptimizer)
         downAiPipeline = DownAiPipeline(downAiPool)

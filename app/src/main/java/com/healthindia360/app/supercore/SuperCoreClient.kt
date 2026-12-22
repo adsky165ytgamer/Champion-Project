@@ -38,7 +38,8 @@ class SuperCoreClient(
     }
 
     private val connection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName, service: IBinder) {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+            if (service == null) return
             connector = ISuperCoreConnector.Stub.asInterface(service)
             runCatching {
                 connector?.registerAndCheckUpdate(HEALTH_REPOSITORY_URL, callback)
@@ -49,17 +50,17 @@ class SuperCoreClient(
             }
         }
 
-        override fun onServiceDisconnected(name: ComponentName) {
+        override fun onServiceDisconnected(name: ComponentName?) {
             connector = null
             onStatus(Status(context.packageName, STATE_ERROR, "SuperCore disconnected"))
         }
 
-        override fun onBindingDied(name: ComponentName) {
+        override fun onBindingDied(name: ComponentName?) {
             connector = null
             onStatus(Status(context.packageName, STATE_ERROR, "SuperCore binding died"))
         }
 
-        override fun onNullBinding(name: ComponentName) {
+        override fun onNullBinding(name: ComponentName?) {
             connector = null
             onStatus(Status(context.packageName, STATE_ERROR, "SuperCore returned no binder"))
         }
