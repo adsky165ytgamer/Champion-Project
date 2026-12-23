@@ -95,7 +95,9 @@ import com.healthindia360.app.ui.workspaces.AiChatInsightsWorkspace
 import com.healthindia360.app.ui.workspaces.CommandCenterScreen
 import com.healthindia360.app.ui.workspaces.MedicationsWorkspace
 import com.healthindia360.app.ui.workspaces.RecordsAndBillsWorkspace
+import com.healthindia360.app.supercore.ClientAuthBridge
 import com.healthindia360.app.supercore.SuperCoreClient
+import com.healthindia360.app.supercore.SuperCoreSyncBus
 import com.projectdown.stack.adaptive.AdaptiveUiSpec
 import com.projectdown.stack.adaptive.DownAdaptiveNavigationContainer
 import com.projectdown.stack.adaptive.DownAdaptiveRoot
@@ -105,6 +107,7 @@ class MainActivity : ComponentActivity() {
     private val superCoreClient by lazy {
         SuperCoreClient(applicationContext)
     }
+    private lateinit var clientAuthBridge: ClientAuthBridge
     private val waterViewModel: WaterTrackerViewModel by viewModels()
     private val stepsViewModel: StepsViewModel by viewModels()
     private val exerciseViewModel: ExerciseViewModel by viewModels()
@@ -117,6 +120,18 @@ class MainActivity : ComponentActivity() {
         val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
         configureAppCheck(this, intent)
+        clientAuthBridge = ClientAuthBridge(
+            activity = this,
+            onSyncState = { authState ->
+                cloudSyncViewModel.onBrokerAuthStateChanged(authState)
+            },
+            onFirebaseUserReady = { firebaseUser ->
+                cloudSyncViewModel.onFirebaseUserAuthenticated(firebaseUser)
+            },
+            onAuthError = { code, message ->
+                cloudSyncViewModel.onBrokerAuthError(code, message)
+            }
+        )
 
         splashScreen.setOnExitAnimationListener { splashViewProvider ->
             val animEnabled = runCatching {
@@ -176,7 +191,11 @@ class MainActivity : ComponentActivity() {
                         sleepViewModel = sleepViewModel,
                         insightsViewModel = insightsViewModel,
                         medicineViewModel = medicineViewModel,
-                        cloudSyncViewModel = cloudSyncViewModel
+                        cloudSyncViewModel = cloudSyncViewModel,
+                        onBrokerSignIn = {
+                            val webClientId = getString(R.string.google_web_client_id)
+                            clientAuthBridge.launchSignIn(webClientId = webClientId, allowFallback = true)
+                        }
                     )
                 }
             }
@@ -223,7 +242,8 @@ private fun HealthIndia360Root(
     sleepViewModel: SleepViewModel,
     insightsViewModel: InsightsViewModel,
     medicineViewModel: MedicineViewModel,
-    cloudSyncViewModel: CloudSyncViewModel
+    cloudSyncViewModel: CloudSyncViewModel,
+    onBrokerSignIn: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     var activeRouteIndex by rememberSaveable { mutableStateOf(0) } // 0=Home, 1=Meds, 2=Bills, 3=Insights, 4=Fitness
@@ -285,6 +305,7 @@ private fun HealthIndia360Root(
     val syncState by cloudSyncViewModel.state.collectAsStateWithLifecycle()
     val syncAppliedVersion by cloudSyncViewModel.syncManager.syncAppliedVersion.collectAsStateWithLifecycle()
     val authFeedbackEvent by cloudSyncViewModel.feedbackEvent.collectAsStateWithLifecycle()
+    val brokerAuthState by cloudSyncViewModel.brokerAuthState.collectAsStateWithLifecycle()
     val sduiState by sduiRepository.state.collectAsStateWithLifecycle()
 
     val localContext = LocalContext.current
@@ -299,6 +320,28 @@ private fun HealthIndia360Root(
     // Fallback-first Remote Config fetch (non-blocking — compiled defaults render immediately).
     LaunchedEffect(Unit) {
         sduiRepository.fetchAndActivate(forceRefresh = false)
+    }
+
+    // Observe structured metadata events relayed from SuperCore (no deep links).
+    LaunchedEffect(Unit) {
+        SuperCoreSyncBus.events.collect { event ->
+            if (event.eventType.equals("sync", ignoreCase = true) ||
+                event.eventType.equals("health_sync_nudge", ignoreCase = true)
+            ) {
+                cloudSyncViewModel.syncManager.onRemoteNudgeReceived()
+            }
+            when (event.routeKey?.lowercase()) {
+                "home", "command_center" -> navigateTo(HealthNavKey.CommandCenter)
+                "meds", "medications" -> navigateTo(HealthNavKey.Medications)
+                "bills", "records" -> navigateTo(HealthNavKey.Records)
+                "insights", "ai_insights" -> navigateTo(HealthNavKey.AiInsights)
+                "fitness", "water" -> navigateTo(HealthNavKey.Fitness(0))
+                "steps" -> navigateTo(HealthNavKey.Fitness(1))
+                "exercise" -> navigateTo(HealthNavKey.Fitness(2))
+                "sleep" -> navigateTo(HealthNavKey.Fitness(3))
+                "system", "account" -> navigateTo(HealthNavKey.System)
+            }
+        }
     }
 
     // Reload every local ViewModel immediately whenever a cloud pull/merge lands.
@@ -516,11 +559,12 @@ private fun HealthIndia360Root(
         AccountSystemSheet(
             syncState = syncState,
             authFeedback = authFeedbackEvent,
+            brokerAuthState = brokerAuthState,
             hapticsEnabled = hapticsEnabled,
             animationBudget = adaptiveSpec.animationBudget,
             onDismiss = { showAccountSheet = false },
-            onSignInClick = { cloudSyncViewModel.signInWithGoogle(activityContext) },
-            onSwitchAccountClick = { cloudSyncViewModel.switchAccount(activityContext) },
+            onSignInClick = onBrokerSignIn,
+            onSwitchAccountClick = onBrokerSignIn,
             onSyncNowClick = { cloudSyncViewModel.syncNow() },
             onClearCloudCopyClick = { cloudSyncViewModel.clearCloudCopy() },
             onSignOutClick = { cloudSyncViewModel.signOut() },

@@ -16,12 +16,14 @@
 
     <!-- Optional location for Nearby Pharmacies (cleanly falls back to sample list if denied) -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
 
     <!-- Step sensor is optional: the app works with manual entry on devices without it -->
     <uses-feature android:name="android.hardware.sensor.stepcounter" android:required="false" />
 
     <!-- Android 11+ package visibility for optional AICore verification before GenAI calls -->
     <queries>
+        <package android:name="com.supercore.app" />
         <package android:name="com.supercore.service.package" />
         <package android:name="com.google.android.aicore" />
         <package android:name="com.samsung.android.aicore" />
@@ -77,6 +79,16 @@
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />
             </intent-filter>
         </service>
+
+        <!-- Zero-dependency SuperCore broker event receiver (verified sender + trust guard; no deep links) -->
+        <receiver
+            android:name=".supercore.SuperCoreEventReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.supercore.app.ACTION_CLIENT_HOOK" />
+                <action android:name="com.supercore.app.ACTION_FCM_EVENT" />
+            </intent-filter>
+        </receiver>
 
         <activity
             android:name=".MainActivity"

@@ -5,7 +5,9 @@ import android.content.Context
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.google.firebase.auth.FirebaseUser
 import com.healthindia360.app.HealthIndia360App
+import com.healthindia360.app.supercore.AuthSyncState
 import com.healthindia360.app.sync.HealthSyncManager
 import com.healthindia360.app.sync.SyncMenuUiState
 import com.projectdown.stack.adaptive.DownAuthAdaptiveConfig
@@ -17,7 +19,9 @@ import com.projectdown.stack.core.credentials.DownAuthException
 import com.projectdown.stack.core.credentials.DownAuthId
 import com.projectdown.stack.core.credentials.DownAuthOutcome
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -32,6 +36,9 @@ class CloudSyncViewModel(application: Application) : AndroidViewModel(applicatio
 
     val state: StateFlow<SyncMenuUiState> = syncManager.state
     val feedbackEvent: StateFlow<DownAuthFeedbackEvent?> = authFeedback.currentFeedback
+
+    private val _brokerAuthState = MutableStateFlow<AuthSyncState>(AuthSyncState.Idle)
+    val brokerAuthState: StateFlow<AuthSyncState> = _brokerAuthState.asStateFlow()
 
     private val adaptiveAuthConfig = DownAuthAdaptiveConfig(
         preventAuthCrash = true,
@@ -132,6 +139,44 @@ class CloudSyncViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun switchAccount(activityContext: Context) {
         launchGoogleAuth(activityContext = activityContext, syncReason = "account_switch")
+    }
+
+    fun onBrokerAuthStateChanged(authState: AuthSyncState) {
+        _brokerAuthState.value = authState
+        when (authState) {
+            AuthSyncState.Idle,
+            AuthSyncState.Brokering,
+            AuthSyncState.ExchangingWithApp,
+            AuthSyncState.Cancelled -> {
+                authFeedback.clear()
+                syncManager.refreshUiState(errorMessage = null)
+            }
+            is AuthSyncState.Synced -> {
+                authFeedback.clear()
+            }
+            is AuthSyncState.Failed -> Unit
+        }
+    }
+
+    fun onFirebaseUserAuthenticated(firebaseUser: FirebaseUser) {
+        authFeedback.clear()
+        syncManager.bindSignedInAccount(
+            userId = firebaseUser.uid,
+            displayName = firebaseUser.displayName,
+            email = firebaseUser.email,
+            photoUrl = firebaseUser.photoUrl?.toString()
+        )
+        viewModelScope.launch {
+            syncManager.syncNow(reason = "supercore_sign_in")
+        }
+    }
+
+    fun onBrokerAuthError(code: String, detail: String) {
+        reportAuthFailure(
+            source = DownAuthErrorSource.GOOGLE_SIGN_IN,
+            code = code,
+            message = "[$code] $detail"
+        )
     }
 
     private fun launchGoogleAuth(

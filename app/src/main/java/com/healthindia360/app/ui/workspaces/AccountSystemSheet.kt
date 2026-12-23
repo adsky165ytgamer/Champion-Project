@@ -60,6 +60,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.healthindia360.app.supercore.AuthSyncState
 import com.healthindia360.app.sync.SyncMenuUiState
 import com.healthindia360.app.sync.SyncStatus
 import com.healthindia360.app.ui.theme.HealthSpacing
@@ -83,6 +84,7 @@ import kotlinx.coroutines.withContext
 fun AccountSystemSheet(
     syncState: SyncMenuUiState,
     authFeedback: DownAuthFeedbackEvent?,
+    brokerAuthState: AuthSyncState = AuthSyncState.Idle,
     hapticsEnabled: Boolean,
     @Suppress("UNUSED_PARAMETER") animationBudget: AnimationBudget,
     onDismiss: () -> Unit,
@@ -188,11 +190,43 @@ fun AccountSystemSheet(
                 }
             }
 
+            if (brokerAuthState is AuthSyncState.Brokering ||
+                brokerAuthState is AuthSyncState.ExchangingWithApp
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = colors.primaryContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("account_auth_progress_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = HealthSpacing.Md, vertical = HealthSpacing.Sm),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
+                    ) {
+                        LoadingIndicator(modifier = Modifier.size(22.dp))
+                        Text(
+                            text = if (brokerAuthState is AuthSyncState.Brokering) {
+                                "Signing in with Google..."
+                            } else {
+                                "Completing Firebase sign-in..."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onPrimaryContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
             if (authFeedback != null) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = colors.secondaryContainer,
-                    modifier = Modifier.fillMaxWidth()
+                    color = colors.errorContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("account_auth_feedback_banner")
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = HealthSpacing.Md, vertical = HealthSpacing.Sm),
@@ -202,19 +236,19 @@ fun AccountSystemSheet(
                         Icon(
                             imageVector = Icons.Outlined.Info,
                             contentDescription = null,
-                            tint = colors.onSecondaryContainer,
+                            tint = colors.onErrorContainer,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
                             text = authFeedback.message,
                             style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSecondaryContainer,
+                            color = colors.onErrorContainer,
                             modifier = Modifier.weight(1f)
                         )
                         TextButton(
                             onClick = onDismissAuthFeedback,
                             modifier = Modifier.heightIn(min = HealthSpacing.TouchTarget)
-                        ) { Text("OK") }
+                        ) { Text("OK", color = colors.onErrorContainer) }
                     }
                 }
             }

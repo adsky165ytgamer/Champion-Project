@@ -24,6 +24,12 @@ val suiteKeyAlias = findProperty("suiteKeyAlias")?.toString()
     ?: System.getenv("SUITE_KEY_ALIAS")
 val suiteKeyPassword = findProperty("suiteKeyPassword")?.toString()
     ?: System.getenv("SUITE_KEY_PASSWORD")
+// Comma-separated SHA-256 signing certificate digests for the external SuperCore APK (com.supercore.app).
+// Leave empty until the real fingerprint is extracted; SuperCoreTrustGuard fails closed when empty.
+val superCoreTrustedSha256 = (findProperty("superCoreTrustedSha256")?.toString()
+    ?: System.getenv("SUPERCORE_TRUSTED_SHA256")
+    ?: "")
+    .trim()
 
 android {
     namespace = "com.healthindia360.app"
@@ -35,6 +41,12 @@ android {
         targetSdk = configuredTargetSdk
         versionCode = 3
         versionName = "3"
+
+        buildConfigField(
+            "String",
+            "SUPERCORE_TRUSTED_SHA256",
+            "\"${superCoreTrustedSha256.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+        )
 
         // Chaquopy: bundle Python 3.11 inside the APK for the target ABIs
         ndk {
