@@ -37,7 +37,7 @@ import com.healthindia360.app.ui.theme.HealthSpacing
 import com.healthindia360.app.ui.theme.LocalHapticsEnabled
 
 /**
- * Authoritative clinical workspace header strip featuring a real Material 3 Expressive
+ * Authoritative clinical section header strip featuring a real Material 3 Expressive
  * shape-morphing [FilledTonalButton] (`ButtonDefaults.shapes()`) with default-on haptics.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)

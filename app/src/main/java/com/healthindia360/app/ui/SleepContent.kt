@@ -12,7 +12,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.util.Locale
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -25,21 +27,32 @@ import com.healthindia360.app.ui.components.SleepEmptyState
 import com.healthindia360.app.ui.components.SleepPresets
 import com.healthindia360.app.ui.components.SleepQualitySelector
 import com.healthindia360.app.ui.components.SleepRow
+import com.healthindia360.app.ui.theme.HealthHaptics
+import com.healthindia360.app.ui.theme.LocalHapticsEnabled
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SleepContent(vm: SleepViewModel) {
+fun SleepContent(
+    vm: SleepViewModel,
+    bottomContentPadding: Dp = 0.dp
+) {
     val state by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val view = LocalView.current
+    val hapticsEnabled = LocalHapticsEnabled.current
     var showLogDialog by remember { mutableStateOf(false) }
 
     val notificationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { granted -> vm.setRemindersEnabled(granted) }
+    ) { granted ->
+        com.healthindia360.app.supercore.SuperCoreNotifyClient.syncPermissionSnapshot(context)
+        vm.setRemindersEnabled(granted)
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.ime)
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -47,7 +60,10 @@ fun SleepContent(vm: SleepViewModel) {
         HeroSleepCard(summary = state.summary)
 
         SleepPresets(
-            onPreset = { hours -> vm.logPreset(hours) },
+            onPreset = { hours ->
+                HealthHaptics.confirm(view, hapticsEnabled)
+                vm.logPreset(hours)
+            },
             onCustom = { showLogDialog = true }
         )
         Text(
@@ -113,6 +129,7 @@ fun SleepContent(vm: SleepViewModel) {
                     Switch(
                         checked = state.remindersEnabled,
                         onCheckedChange = { on ->
+                            HealthHaptics.toggle(view, hapticsEnabled, on)
                             when {
                                 !on -> vm.setRemindersEnabled(false)
                                 SleepReminders.canPost(context) -> vm.setRemindersEnabled(true)
@@ -133,7 +150,7 @@ fun SleepContent(vm: SleepViewModel) {
                 SleepRow(entry = entry, today = state.today, onDelete = { vm.removeEntry(entry.id) })
             }
         }
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(maxOf(24.dp, bottomContentPadding + 16.dp)))
     }
 
     if (showLogDialog) {

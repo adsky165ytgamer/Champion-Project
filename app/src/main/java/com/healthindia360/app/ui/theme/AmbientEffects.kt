@@ -6,14 +6,14 @@ import androidx.compose.ui.semantics.Role
 
 /**
  * Backwards-compatible token holder for inactive legacy screens.
- * Active workspaces use [androidx.compose.material3.MaterialTheme.colorScheme]
+ * Active sections use [androidx.compose.material3.MaterialTheme.colorScheme]
  * and [androidx.compose.material3.MaterialTheme.semanticColors].
  */
 object HealthTokens {
-    val BgObsidian = Color(0xFF0E1117)
-    val SurfaceLow = Color(0xFF141821)
-    val Surface = Color(0xFF1A1F2A)
-    val SurfaceHigh = Color(0xFF212734)
+    val BgObsidian = Color(0xFF0F141A)
+    val SurfaceLow = Color(0xFF151B23)
+    val Surface = Color(0xFF1B222C)
+    val SurfaceHigh = Color(0xFF222A36)
     val SurfaceHighest = Color(0xFF293142)
     val OnSurface = Color(0xFFE4E9F2)
     val OnSurfaceVariant = Color(0xFF9AA5B8)

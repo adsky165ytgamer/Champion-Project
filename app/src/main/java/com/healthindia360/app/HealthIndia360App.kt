@@ -96,6 +96,11 @@ class HealthIndia360App : Application() {
                 DeviceProfileEngine().classifyAndTune(report, downOptimizer)
                 downOptimizer.pressureMonitor.reportThermalStatus(report.telemetry.thermalStatus)
             }
+            runCatching {
+                com.healthindia360.app.supercore.SuperCoreNotifyClient.declareAppChannels(applicationContext)
+                com.healthindia360.app.supercore.SuperCoreNotifyClient.retireLegacyLocalChannels(applicationContext)
+                com.healthindia360.app.supercore.SuperCoreNotifyClient.syncPermissionSnapshot(applicationContext)
+            }
         }
     }
 

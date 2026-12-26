@@ -51,10 +51,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.healthindia360.app.R
+import com.healthindia360.app.data.ReadinessFormatter
 import com.healthindia360.app.data.SleepMath
 import com.healthindia360.app.ui.theme.AppMotion
 import com.healthindia360.app.ui.theme.HeroShape
@@ -155,7 +157,11 @@ fun HealthIndia360BentoScreen(
         BentoTileSpec(
             target = BentoTarget.INSIGHTS,
             title = "Insights",
-            metric = "${insightsState.report.readinessScore}/100",
+            metric = stringResource(
+                R.string.readiness_score_out_of_100,
+                ReadinessFormatter.formatScore(insightsState.report.readinessScore),
+                ReadinessFormatter.formatScore(100)
+            ),
             subtitle = insightsState.report.statusLabel,
             iconRes = R.drawable.ic_nav_insights,
             progress = readinessRatio,
@@ -269,7 +275,11 @@ fun HealthIndia360BentoScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                "Daily Readiness · ${insightsState.report.readinessScore}/100",
+                                stringResource(
+                                    R.string.readiness_daily_score_label,
+                                    ReadinessFormatter.formatScore(insightsState.report.readinessScore),
+                                    ReadinessFormatter.formatScore(100)
+                                ),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer

@@ -13,6 +13,7 @@ results are never served, and exposes ``clear_cache()`` to mirror Kotlin's
 from __future__ import annotations
 
 import json
+import math
 from datetime import datetime
 
 from cache import get_or_compute, clear as cache_clear
@@ -21,10 +22,28 @@ DEFAULT_WATER_GOAL_ML = 2000
 DEFAULT_STEPS_GOAL = 10000
 DEFAULT_EXERCISE_GOAL_MIN = 30
 DEFAULT_SLEEP_GOAL_HOURS = 8.0
+WINDOW_DAYS = 7
+ROUTINE_BONUS_RATIO = 0.05
 
 
 def _clamp_int(val: int, lo: int, hi: int) -> int:
     return max(lo, min(hi, int(val)))
+
+
+def _clamp_ratio(val: float) -> float:
+    if not math.isfinite(val):
+        return 0.0
+    return max(0.0, min(1.0, float(val)))
+
+
+def _ratio(completed: int, target: int) -> float:
+    if target <= 0 or completed <= 0:
+        return 0.0
+    return _clamp_ratio(float(completed) / float(target))
+
+
+def _round_ratio_to_score(ratio: float) -> int:
+    return _clamp_int(int(math.floor(_clamp_ratio(ratio) * 100.0 + 0.5)), 0, 100)
 
 
 def _safe_int(value, default: int = 0) -> int:
@@ -42,50 +61,61 @@ def _safe_float(value, default: float = 0.0) -> float:
         return default
 
 
-def compute_pillar_scores(snapshot: dict) -> dict:
-    """Compute integer 0..100 score per wellness pillar with zero-division guards."""
+def _compute_pillar_ratios(snapshot: dict) -> dict:
+    """Compute unrounded clamped 0.0..1.0 ratios matching Kotlin ReadinessPipeline."""
+    seven_day = snapshot.get("sevenDayRatios")
+    if isinstance(seven_day, list) and len(seven_day) > 0:
+        denom = float(WINDOW_DAYS)
+        water_sum = sum(_clamp_ratio(_safe_float(d.get("waterRatio"), 0.0)) for d in seven_day[:WINDOW_DAYS])
+        steps_sum = sum(_clamp_ratio(_safe_float(d.get("stepsRatio"), 0.0)) for d in seven_day[:WINDOW_DAYS])
+        ex_sum = sum(_clamp_ratio(_safe_float(d.get("exerciseRatio"), 0.0)) for d in seven_day[:WINDOW_DAYS])
+        sleep_sum = sum(_clamp_ratio(_safe_float(d.get("sleepRatio"), 0.0)) for d in seven_day[:WINDOW_DAYS])
+        return {
+            "water": _clamp_ratio(water_sum / denom),
+            "steps": _clamp_ratio(steps_sum / denom),
+            "exercise": _clamp_ratio(ex_sum / denom),
+            "sleep": _clamp_ratio(sleep_sum / denom),
+        }
+
     water_ml = max(0, _safe_int(snapshot.get("waterTotalMl"), 0))
     water_goal = max(0, _safe_int(snapshot.get("waterGoalMl"), DEFAULT_WATER_GOAL_ML))
-    water_score = _clamp_int((water_ml * 100) // water_goal, 0, 100) if water_goal > 0 else 0
-
     steps_total = max(0, _safe_int(snapshot.get("stepsTotal"), 0))
     steps_goal = max(0, _safe_int(snapshot.get("stepsGoal"), DEFAULT_STEPS_GOAL))
-    steps_score = _clamp_int((steps_total * 100) // steps_goal, 0, 100) if steps_goal > 0 else 0
-
     ex_min = max(0, _safe_int(snapshot.get("exerciseMinutes"), 0))
     ex_goal = max(0, _safe_int(snapshot.get("exerciseGoalMinutes"), DEFAULT_EXERCISE_GOAL_MIN))
     routine_count = max(0, _safe_int(snapshot.get("routineCount"), 0))
-    if ex_goal > 0:
-        ex_base = _clamp_int((ex_min * 100) // ex_goal, 0, 100)
-        ex_score = _clamp_int(ex_base + (5 if routine_count > 0 and ex_min > 0 else 0), 0, 100)
-    else:
-        ex_score = 0
-
     sleep_min = max(0, _safe_int(snapshot.get("sleepMinutes"), 0))
     sleep_goal_hr = _safe_float(snapshot.get("sleepGoalHours"), DEFAULT_SLEEP_GOAL_HOURS)
-    sleep_goal_min = int(sleep_goal_hr * 60.0) if sleep_goal_hr > 0.0 else 0
-    if sleep_goal_min > 0 and sleep_min > 0:
-        sleep_score = _clamp_int((sleep_min * 100) // sleep_goal_min, 0, 100)
-    else:
-        sleep_score = 0
+    sleep_goal_min = int(math.floor(sleep_goal_hr * 60.0 + 0.5)) if sleep_goal_hr > 0.0 else 0
 
+    ex_ratio = _ratio(ex_min, ex_goal)
+    if ex_goal > 0 and routine_count > 0 and ex_min > 0:
+        ex_ratio = _clamp_ratio(ex_ratio + ROUTINE_BONUS_RATIO)
+
+    denom = float(WINDOW_DAYS)
     return {
-        "water": water_score,
-        "steps": steps_score,
-        "exercise": ex_score,
-        "sleep": sleep_score,
+        "water": _clamp_ratio(_ratio(water_ml, water_goal) / denom),
+        "steps": _clamp_ratio(_ratio(steps_total, steps_goal) / denom),
+        "exercise": _clamp_ratio(ex_ratio / denom),
+        "sleep": _clamp_ratio(_ratio(sleep_min, sleep_goal_min) / denom),
     }
 
 
+def compute_pillar_scores(snapshot: dict) -> dict:
+    """Compute rounded 0..100 score per wellness pillar from canonical ratios."""
+    ratios = _compute_pillar_ratios(snapshot)
+    return {k: _round_ratio_to_score(v) for k, v in ratios.items()}
+
+
 def compute_readiness_score(pillar_scores: dict) -> int:
-    """Balanced integer readiness score across all 4 pillars (0..100)."""
-    total = (
-        pillar_scores.get("water", 0)
-        + pillar_scores.get("steps", 0)
-        + pillar_scores.get("exercise", 0)
-        + pillar_scores.get("sleep", 0)
-    )
-    return _clamp_int((total + 2) // 4, 0, 100)
+    """Balanced integer readiness score across all 4 pillars (0..100, half-up)."""
+    avg_ratio = (
+        max(0, min(100, _safe_int(pillar_scores.get("water", 0))))
+        + max(0, min(100, _safe_int(pillar_scores.get("steps", 0))))
+        + max(0, min(100, _safe_int(pillar_scores.get("exercise", 0))))
+        + max(0, min(100, _safe_int(pillar_scores.get("sleep", 0))))
+    ) / 400.0
+    return _round_ratio_to_score(avg_ratio)
 
 
 def _status_label(score: int, logged_pillars: int) -> str:
@@ -289,9 +319,11 @@ def _compute_insights_impl(snapshot_json: str) -> dict:
     if not isinstance(snapshot, dict):
         snapshot = {}
 
-    scores = compute_pillar_scores(snapshot)
-    readiness = compute_readiness_score(scores)
-    logged_pillars = sum(1 for k in ("water", "steps", "exercise", "sleep") if scores[k] > 0)
+    ratios = _compute_pillar_ratios(snapshot)
+    scores = {k: _round_ratio_to_score(v) for k, v in ratios.items()}
+    avg_ratio = sum(ratios.values()) / 4.0
+    readiness = _round_ratio_to_score(avg_ratio)
+    logged_pillars = sum(1 for k in ("water", "steps", "exercise", "sleep") if ratios[k] > 0.0)
     status = _status_label(readiness, logged_pillars)
     recs = _build_recommendations(snapshot, scores)
 

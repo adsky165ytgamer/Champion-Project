@@ -49,6 +49,7 @@ import com.healthindia360.app.data.DayBalancePoint
 import com.healthindia360.app.data.InsightRecommendation
 import com.healthindia360.app.data.InsightSource
 import com.healthindia360.app.data.InsightsReport
+import com.healthindia360.app.data.ReadinessFormatter
 import com.healthindia360.app.data.SleepMath
 import com.healthindia360.app.data.WellnessPillar
 import com.healthindia360.app.ui.theme.HeroShape
@@ -129,13 +130,13 @@ fun HeroReadinessCard(
             ) {
                 Row(verticalAlignment = Alignment.Bottom) {
                     AdaptiveHeroNumber(
-                        text = "${report.readinessScore}",
+                        text = ReadinessFormatter.formatScore(report.readinessScore),
                         color = onHero,
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        "/ 100",
+                        "/ ${ReadinessFormatter.formatScore(100)}",
                         style = MaterialTheme.typography.titleLarge,
                         color = onHero.copy(alpha = 0.85f),
                         maxLines = 1

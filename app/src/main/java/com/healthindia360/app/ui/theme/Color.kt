@@ -3,18 +3,19 @@ package com.healthindia360.app.ui.theme
 import androidx.compose.ui.graphics.Color
 
 /**
- * Zero-white OLED dark tonal color system for Health India 360.
- * Pure white (#FFFFFF) and light surfaces are intentionally excluded everywhere.
+ * Legacy dark tonal color tokens retained only for inactive screens.
+ * Active sections use [androidx.compose.material3.MaterialTheme.colorScheme]
+ * from [ExpressiveHealthTheme] with full Light and Dark theme parity.
  */
 object HealthColors {
-    // Core OLED Surfaces
-    val SurfaceLowest = Color(0xFF050608)
-    val Background = Color(0xFF08090C)
-    val Surface = Color(0xFF08090C)
-    val SurfaceLow = Color(0xFF0F1218)
-    val SurfaceContainer = Color(0xFF151922)
-    val SurfaceHigh = Color(0xFF1C222E)
-    val SurfaceHighest = Color(0xFF242B3A)
+    // Core Dark Surfaces
+    val SurfaceLowest = Color(0xFF0A0E12)
+    val Background = Color(0xFF0F141A)
+    val Surface = Color(0xFF0F141A)
+    val SurfaceLow = Color(0xFF151B23)
+    val SurfaceContainer = Color(0xFF1B222C)
+    val SurfaceHigh = Color(0xFF222A36)
+    val SurfaceHighest = Color(0xFF2B3442)
 
     // Ink & Hairline Outlines
     val OnSurface = Color(0xFFE2E7F0)

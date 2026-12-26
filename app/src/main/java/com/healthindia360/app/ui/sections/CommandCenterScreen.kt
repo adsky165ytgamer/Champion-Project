@@ -1,4 +1,4 @@
-package com.healthindia360.app.ui.workspaces
+package com.healthindia360.app.ui.sections
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -9,15 +9,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -26,7 +27,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -60,15 +60,18 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.healthindia360.app.R
 import com.healthindia360.app.data.DayBalancePoint
 import com.healthindia360.app.data.MedicineReminder
+import com.healthindia360.app.data.ReadinessFormatter
 import com.healthindia360.app.data.SleepMath
 import com.healthindia360.app.sdui.SduiActionId
 import com.healthindia360.app.sdui.SduiSlotRenderer
@@ -91,16 +94,17 @@ import com.healthindia360.app.ui.theme.TabularMonoStyle
 import com.healthindia360.app.ui.theme.expressivePress
 import com.healthindia360.app.ui.theme.semanticColors
 import com.projectdown.stack.adaptive.AdaptiveUiSpec
+import com.projectdown.stack.adaptive.DownEdgeToEdgePolicy.downSingleSheetPadding
 import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
  * Home Command Center built with authoritative clinical Material 3 Expressive styling:
- * - Dynamic Material You color roles & semantic status colors
- * - Interactive 7-day Compose/Canvas balance chart (tap a day to inspect tabular pillar breakdown)
+ * - Dynamic Material You & clinical Light/Dark color roles with paired container/onContainer contrast
+ * - Interactive 7-day Compose/Canvas balance chart backed by the unified 7-day readiness pipeline
  * - Focal next due dose card (`Taken` / `+15m` / `Undo`)
- * - Full expandable schedule (no `.take(4)` hiding)
- * - Equal-height 2×2 KPI summary grid & restored 7-day breakdown sheet
+ * - Full expandable schedule
+ * - Equal-height 2×2 KPI summary grid & 7-day breakdown sheet
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -123,10 +127,14 @@ fun CommandCenterScreen(
     onOpenRecords: () -> Unit,
     onOpenAiInsights: () -> Unit,
     onOpenFitness: (Int) -> Unit,
-    onOpenAccountSheet: () -> Unit
+    onOpenAccountSheet: () -> Unit,
+    bottomContentPadding: Dp = 0.dp,
+    addStatusBarsPadding: Boolean = false
 ) {
     val colors = MaterialTheme.colorScheme
     val semantics = MaterialTheme.semanticColors
+    val view = LocalView.current
+    val hapticsEnabled = LocalHapticsEnabled.current
     val budget = adaptiveSpec.animationBudget
     val nowMs = System.currentTimeMillis()
     var showSevenDaySheet by rememberSaveable { mutableStateOf(false) }
@@ -156,13 +164,13 @@ fun CommandCenterScreen(
             .coerceIn(0f, 1f)
     } else 0f
 
-    val (statusLabel, statusAccent, statusContainer) = when {
-        !syncState.isSignedIn -> Triple("Sign in", semantics.info, semantics.infoContainer)
-        syncState.status == SyncStatus.SYNCING -> Triple("Syncing", semantics.info, semantics.infoContainer)
-        syncState.status == SyncStatus.SYNCED -> Triple("Synced", semantics.positive, semantics.positiveContainer)
-        syncState.status == SyncStatus.OFFLINE -> Triple("Offline", semantics.caution, semantics.cautionContainer)
-        syncState.status == SyncStatus.ERROR -> Triple("Sync issue", colors.error, colors.errorContainer)
-        else -> Triple("Ready", semantics.info, semantics.infoContainer)
+    val (statusLabel, statusOnContainer, statusContainer) = when {
+        !syncState.isSignedIn -> Triple("Sign in", semantics.onInfoContainer, semantics.infoContainer)
+        syncState.status == SyncStatus.SYNCING -> Triple("Syncing", semantics.onInfoContainer, semantics.infoContainer)
+        syncState.status == SyncStatus.SYNCED -> Triple("Synced", semantics.onPositiveContainer, semantics.positiveContainer)
+        syncState.status == SyncStatus.OFFLINE -> Triple("Offline", semantics.onCautionContainer, semantics.cautionContainer)
+        syncState.status == SyncStatus.ERROR -> Triple("Sync issue", colors.onErrorContainer, colors.errorContainer)
+        else -> Triple("Ready", semantics.onInfoContainer, semantics.infoContainer)
     }
 
     Box(
@@ -175,6 +183,7 @@ fun CommandCenterScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 860.dp)
+                .then(if (addStatusBarsPadding) Modifier.statusBarsPadding() else Modifier)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = HealthSpacing.Lg, vertical = HealthSpacing.Md),
             verticalArrangement = Arrangement.spacedBy(HealthSpacing.Md)
@@ -183,7 +192,7 @@ fun CommandCenterScreen(
             ScreenAuraHeader(
                 title = "Home",
                 actionLabel = statusLabel,
-                actionAccent = statusAccent,
+                actionAccent = statusOnContainer,
                 actionContainer = statusContainer,
                 actionTestTag = "home_status_pill",
                 onActionClick = onOpenAccountSheet
@@ -216,7 +225,7 @@ fun CommandCenterScreen(
                             modifier = Modifier.fillMaxSize()
                         )
                         Text(
-                            text = "${insightsState.report.readinessScore}",
+                            text = ReadinessFormatter.formatScore(insightsState.report.readinessScore),
                             style = KpiNumericStyle,
                             color = colors.primary
                         )
@@ -239,7 +248,11 @@ fun CommandCenterScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${insightsState.report.readinessScore}/100 today",
+                            text = stringResource(
+                                R.string.readiness_score_today,
+                                ReadinessFormatter.formatScore(insightsState.report.readinessScore),
+                                ReadinessFormatter.formatScore(100)
+                            ),
                             style = TabularMonoStyle,
                             color = colors.primary
                         )
@@ -256,7 +269,10 @@ fun CommandCenterScreen(
                         accent = semantics.onInfoContainer,
                         container = semantics.infoContainer,
                         iconVector = Icons.Filled.Add,
-                        onClick = onQuickAddWater250,
+                        onClick = {
+                            HealthHaptics.confirm(view, hapticsEnabled)
+                            onQuickAddWater250()
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .testTag("quick_add_water_chip")
@@ -287,13 +303,19 @@ fun CommandCenterScreen(
                 NextDueDoseCard(
                     reminder = nextDue,
                     nowMs = nowMs,
-                    onMarkTaken = { onToggleReminderTaken(nextDue.id) },
-                    onSnooze15m = { onSnoozeReminder15m(nextDue.id) },
+                    onMarkTaken = {
+                        HealthHaptics.confirm(view, hapticsEnabled)
+                        onToggleReminderTaken(nextDue.id)
+                    },
+                    onSnooze15m = {
+                        HealthHaptics.selectionTick(view, hapticsEnabled)
+                        onSnoozeReminder15m(nextDue.id)
+                    },
                     onOpenMeds = onOpenMedications
                 )
             }
 
-            // 2×2 equal-height KPI grid
+            // 2×2 equal-height KPI grid (paired container + onContainer icon contrast)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Md)
@@ -309,6 +331,7 @@ fun CommandCenterScreen(
                     progress = doseRatio,
                     iconRes = R.drawable.ic_bento_reminder,
                     accent = semantics.positive,
+                    iconTint = semantics.onPositiveContainer,
                     container = semantics.positiveContainer,
                     badgeShape = MaterialShapes.Pill.toShape(),
                     onClick = onOpenMedications,
@@ -323,6 +346,7 @@ fun CommandCenterScreen(
                     progress = stepsRatio,
                     iconRes = R.drawable.ic_nav_exercise,
                     accent = colors.primary,
+                    iconTint = colors.onPrimaryContainer,
                     container = colors.primaryContainer,
                     badgeShape = MaterialShapes.SoftBurst.toShape(),
                     onClick = { onOpenFitness(1) },
@@ -342,6 +366,7 @@ fun CommandCenterScreen(
                     progress = waterRatio,
                     iconRes = R.drawable.ic_nav_water,
                     accent = semantics.info,
+                    iconTint = semantics.onInfoContainer,
                     container = semantics.infoContainer,
                     badgeShape = MaterialShapes.Clover4Leaf.toShape(),
                     onClick = { onOpenFitness(0) },
@@ -356,6 +381,7 @@ fun CommandCenterScreen(
                     progress = (medicineState.bills.size / 10f).coerceIn(0f, 1f),
                     iconRes = R.drawable.ic_bento_bill,
                     accent = semantics.caution,
+                    iconTint = semantics.onCautionContainer,
                     container = semantics.cautionContainer,
                     badgeShape = MaterialShapes.Cookie9Sided.toShape(),
                     onClick = onOpenRecords,
@@ -372,7 +398,7 @@ fun CommandCenterScreen(
                 onOpenBreakdownSheet = { showSevenDaySheet = true }
             )
 
-            // Full Schedule card with expandable Show all toggle (no silent .take(4) hiding)
+            // Full Schedule card with expandable Show all toggle
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -491,7 +517,11 @@ fun CommandCenterScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(HealthSpacing.Md))
+            Spacer(
+                modifier = Modifier.height(
+                    maxOf(HealthSpacing.Md, bottomContentPadding + HealthSpacing.Sm)
+                )
+            )
         }
     }
 
@@ -605,11 +635,11 @@ private fun ScheduleSummaryRow(
         isSnoozed -> "Snoozed"
         else -> reminder.time
     }
-    val statusColor = when {
-        !reminder.enabled -> colors.onSurfaceVariant
-        reminder.takenToday -> semantics.positive
-        isSnoozed -> semantics.caution
-        else -> colors.primary
+    val (statusContainer, statusForeground) = when {
+        !reminder.enabled -> colors.surfaceContainerHigh to colors.onSurfaceVariant
+        reminder.takenToday -> semantics.positiveContainer to semantics.onPositiveContainer
+        isSnoozed -> semantics.cautionContainer to semantics.onCautionContainer
+        else -> colors.primaryContainer to colors.onPrimaryContainer
     }
 
     Row(
@@ -645,7 +675,7 @@ private fun ScheduleSummaryRow(
         }
         Surface(
             shape = RoundedCornerShape(10.dp),
-            color = statusColor.copy(alpha = 0.14f),
+            color = statusContainer,
             modifier = Modifier
                 .heightIn(min = HealthSpacing.TouchTarget)
                 .expressivePress(
@@ -662,7 +692,7 @@ private fun ScheduleSummaryRow(
                     text = if (reminder.takenToday) "Undo" else statusLabel,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = statusColor,
+                    color = statusForeground,
                     maxLines = 1
                 )
             }
@@ -679,6 +709,7 @@ private fun KpiMetricCard(
     progress: Float,
     iconRes: Int,
     accent: Color,
+    iconTint: Color,
     container: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -703,7 +734,7 @@ private fun KpiMetricCard(
             IconTile40(
                 iconRes = iconRes,
                 contentDescription = title,
-                tint = accent,
+                tint = iconTint,
                 container = container,
                 shape = badgeShape
             )
@@ -813,7 +844,6 @@ private fun SevenDayInteractiveReportCard(
         }
 
         if (points.isNotEmpty()) {
-            // Interactive Canvas bar chart with crisp outlineVariant gridlines
             val barColor = colors.primary
             val selectedColor = semantics.positive
             val trackColor = colors.surfaceContainerHighest
@@ -843,7 +873,6 @@ private fun SevenDayInteractiveReportCard(
                 val bottomPad = 6.dp.toPx()
                 val chartH = (h - topPad - bottomPad).coerceAtLeast(1f)
 
-                // Hairline reference lines (50% and 100%)
                 listOf(0f, 0.5f, 1f).forEach { frac ->
                     val y = topPad + chartH * (1f - frac)
                     drawLine(
@@ -944,6 +973,7 @@ private fun SevenDayBreakdownSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
         containerColor = colors.surfaceContainerLow,
         contentColor = colors.onSurface,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
@@ -951,6 +981,7 @@ private fun SevenDayBreakdownSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .downSingleSheetPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = HealthSpacing.Lg)
                 .padding(bottom = HealthSpacing.Xxl)

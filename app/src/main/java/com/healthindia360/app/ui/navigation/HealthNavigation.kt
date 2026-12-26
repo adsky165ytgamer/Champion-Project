@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -182,6 +183,16 @@ internal fun HealthNavKey.themedContainer(): Color = when (this) {
 }
 
 @Composable
+internal fun HealthNavKey.themedOnContainer(): Color = when (this) {
+    HealthNavKey.CommandCenter -> MaterialTheme.colorScheme.onPrimaryContainer
+    HealthNavKey.Medications -> MaterialTheme.semanticColors.onPositiveContainer
+    HealthNavKey.Records -> MaterialTheme.semanticColors.onCautionContainer
+    HealthNavKey.AiInsights -> MaterialTheme.colorScheme.onTertiaryContainer
+    HealthNavKey.System -> MaterialTheme.colorScheme.onSecondaryContainer
+    is HealthNavKey.Fitness -> MaterialTheme.semanticColors.onInfoContainer
+}
+
+@Composable
 internal fun HealthNavIcon(
     destination: HealthNavKey,
     tint: Color,
@@ -228,20 +239,20 @@ fun HealthNavigationBar(
         modifier = modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.navigationBars)
-            .padding(horizontal = HealthSpacing.Md, vertical = 10.dp)
+            .padding(horizontal = HealthSpacing.Md, vertical = 12.dp)
             .testTag("command_thumb_toolbar"),
         contentAlignment = Alignment.Center
     ) {
         HorizontalFloatingToolbar(
             expanded = true,
             colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
-            expandedShadowElevation = 6.dp,
-            collapsedShadowElevation = 6.dp,
+            expandedShadowElevation = 10.dp,
+            collapsedShadowElevation = 10.dp,
             modifier = Modifier.height(FloatingToolbarDefaults.ContainerSize),
             floatingActionButton = {
                 FloatingToolbarDefaults.VibrantFloatingActionButton(
                     onClick = {
-                        HealthHaptics.selectionTick(view, hapticsEnabled)
+                        HealthHaptics.confirm(view, hapticsEnabled)
                         onOpenAllApps()
                     },
                     containerColor = colors.tertiaryContainer,
@@ -250,7 +261,7 @@ fun HealthNavigationBar(
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Menu,
-                        contentDescription = "All workspaces",
+                        contentDescription = stringResource(R.string.sections_all_content_description),
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -271,7 +282,7 @@ fun HealthNavigationBar(
                         label = "floatingToolbarPillBg"
                     )
                     val tint by animateColorAsState(
-                        targetValue = if (selected) colors.onPrimary else colors.onPrimaryContainer,
+                        targetValue = if (selected) colors.onPrimary else colors.onPrimaryContainer.copy(alpha = 0.88f),
                         animationSpec = motion.fastEffectsSpec(),
                         label = "floatingToolbarTint"
                     )
@@ -344,150 +355,173 @@ fun CollapsibleExpressiveSidebar(
         label = "adaptiveRailWidth"
     )
 
-    Row(modifier = modifier.fillMaxHeight()) {
-        Column(
-            modifier = Modifier
-                .width(width)
-                .fillMaxHeight()
-                .background(colors.surfaceContainerLow)
-                .statusBarsPadding()
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(horizontal = HealthSpacing.Md, vertical = HealthSpacing.Lg),
-            verticalArrangement = Arrangement.spacedBy(HealthSpacing.Sm),
-            horizontalAlignment = if (expanded) Alignment.Start else Alignment.CenterHorizontally
-        ) {
-            Row(
+    val pinRegistry = rememberSectionPinRegistry()
+
+    Box(
+        modifier = modifier
+            .fillMaxHeight()
+            .sectionPinContainer(pinRegistry)
+    ) {
+        Row(modifier = Modifier.fillMaxHeight()) {
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = HealthSpacing.TouchTarget),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = if (expanded) Arrangement.SpaceBetween else Arrangement.Center
+                    .width(width)
+                    .fillMaxHeight()
+                    .background(colors.surfaceContainerLow)
+                    .statusBarsPadding()
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(horizontal = HealthSpacing.Md, vertical = HealthSpacing.Lg),
+                verticalArrangement = Arrangement.spacedBy(HealthSpacing.Sm),
+                horizontalAlignment = if (expanded) Alignment.Start else Alignment.CenterHorizontally
             ) {
-                if (expanded) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(MaterialShapes.Cookie9Sided.toShape())
-                                .background(colors.primaryContainer),
-                            contentAlignment = Alignment.Center
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = HealthSpacing.TouchTarget),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = if (expanded) Arrangement.SpaceBetween else Arrangement.Center
+                ) {
+                    if (expanded) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm),
+                            modifier = Modifier.weight(1f)
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(MaterialShapes.Cookie9Sided.toShape())
+                                    .background(colors.primaryContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "H",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.onPrimaryContainer
+                                )
+                            }
                             Text(
-                                text = "H",
-                                style = MaterialTheme.typography.titleMedium,
+                                text = "Health 360",
+                                style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = colors.onPrimaryContainer
+                                color = colors.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(HealthSpacing.TouchTarget)
+                            .clip(CircleShape)
+                            .background(colors.surfaceContainerHigh)
+                            .expressivePress(
+                                animationBudget = animationBudget,
+                                role = Role.Button,
+                                onClick = onToggleExpanded
+                            )
+                            .testTag("sidebar_toggle_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (expanded) {
+                                Icons.AutoMirrored.Filled.KeyboardArrowLeft
+                            } else {
+                                Icons.AutoMirrored.Filled.KeyboardArrowRight
+                            },
+                            contentDescription = if (expanded) "Collapse navigation" else "Expand navigation",
+                            tint = colors.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(HealthSpacing.Xs))
+
+                val railItems = HealthNavKey.primaryDestinations + HealthNavKey.Fitness(0)
+                railItems.forEach { dest ->
+                    val selected = currentKey::class == dest::class
+                    SidebarNavItem(
+                        destination = dest,
+                        selected = selected,
+                        expanded = expanded,
+                        animationBudget = animationBudget,
+                        pinRegistry = pinRegistry,
+                        onClick = { onNavigate(dest) },
+                        onLongClick = { onLongPressRoute(dest) }
+                    )
+                }
+
+                Spacer(modifier = Modifier.weight(1f))
+
+                HorizontalDivider(thickness = 1.dp, color = colors.outlineVariant)
+                Spacer(modifier = Modifier.height(HealthSpacing.Xs))
+
+                val accountSelected = currentKey is HealthNavKey.System
+                val accountBg by animateColorAsState(
+                    targetValue = if (accountSelected) colors.secondaryContainer else Color.Transparent,
+                    animationSpec = if (animationBudget == AnimationBudget.NONE) snap() else motion.fastEffectsSpec(),
+                    label = "railAccountBg"
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = HealthSpacing.TouchTarget)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(accountBg)
+                        .expressivePress(
+                            animationBudget = animationBudget,
+                            role = Role.Button,
+                            onLongClick = { onLongPressRoute(HealthNavKey.System) },
+                            onClick = onOpenAccountSheet
+                        )
+                        .padding(horizontal = if (expanded) HealthSpacing.Md else 0.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = if (expanded) Arrangement.spacedBy(HealthSpacing.Md) else Arrangement.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .sectionPinAnchor(HealthNavKey.System.routeId, pinRegistry),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AccountCircle,
+                            contentDescription = "Account & System",
+                            tint = if (accountSelected) colors.onSecondaryContainer else colors.onSurfaceVariant,
+                            modifier = Modifier.size(HealthSpacing.IconSize)
+                        )
+                    }
+                    AnimatedVisibility(
+                        visible = expanded,
+                        enter = fadeIn(motion.defaultEffectsSpec()),
+                        exit = fadeOut(motion.defaultEffectsSpec())
+                    ) {
                         Text(
-                            text = "Health 360",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = colors.onSurface,
+                            text = "Account",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (accountSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (accountSelected) colors.onSecondaryContainer else colors.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
-                Box(
-                    modifier = Modifier
-                        .size(HealthSpacing.TouchTarget)
-                        .clip(CircleShape)
-                        .background(colors.surfaceContainerHigh)
-                        .expressivePress(
-                            animationBudget = animationBudget,
-                            role = Role.Button,
-                            onClick = onToggleExpanded
-                        )
-                        .testTag("sidebar_toggle_button"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (expanded) {
-                            Icons.AutoMirrored.Filled.KeyboardArrowLeft
-                        } else {
-                            Icons.AutoMirrored.Filled.KeyboardArrowRight
-                        },
-                        contentDescription = if (expanded) "Collapse navigation" else "Expand navigation",
-                        tint = colors.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
             }
-
-            Spacer(modifier = Modifier.height(HealthSpacing.Xs))
-
-            val railItems = HealthNavKey.primaryDestinations + HealthNavKey.Fitness(0)
-            railItems.forEach { dest ->
-                val selected = currentKey::class == dest::class
-                SidebarNavItem(
-                    destination = dest,
-                    selected = selected,
-                    expanded = expanded,
-                    animationBudget = animationBudget,
-                    onClick = { onNavigate(dest) },
-                    onLongClick = { onLongPressRoute(dest) }
-                )
-            }
-
-            Spacer(modifier = Modifier.weight(1f))
-
-            HorizontalDivider(thickness = 1.dp, color = colors.outlineVariant)
-            Spacer(modifier = Modifier.height(HealthSpacing.Xs))
-
-            val accountSelected = currentKey is HealthNavKey.System
-            val accountBg by animateColorAsState(
-                targetValue = if (accountSelected) colors.secondaryContainer else Color.Transparent,
-                animationSpec = motion.fastEffectsSpec(),
-                label = "railAccountBg"
-            )
-            Row(
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = HealthSpacing.TouchTarget)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(accountBg)
-                    .expressivePress(
-                        animationBudget = animationBudget,
-                        role = Role.Button,
-                        onLongClick = { onLongPressRoute(HealthNavKey.System) },
-                        onClick = onOpenAccountSheet
-                    )
-                    .padding(horizontal = if (expanded) HealthSpacing.Md else 0.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = if (expanded) Arrangement.spacedBy(HealthSpacing.Md) else Arrangement.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.AccountCircle,
-                    contentDescription = "Account & System",
-                    tint = if (accountSelected) colors.onSecondaryContainer else colors.onSurfaceVariant,
-                    modifier = Modifier.size(HealthSpacing.IconSize)
-                )
-                AnimatedVisibility(
-                    visible = expanded,
-                    enter = fadeIn(motion.defaultEffectsSpec()),
-                    exit = fadeOut(motion.defaultEffectsSpec())
-                ) {
-                    Text(
-                        text = "Account",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = if (accountSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (accountSelected) colors.onSecondaryContainer else colors.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
+                    .width(1.dp)
+                    .fillMaxHeight()
+                    .background(colors.outlineVariant)
+            )
         }
-        Box(
-            modifier = Modifier
-                .width(1.dp)
-                .fillMaxHeight()
-                .background(colors.outlineVariant)
+
+        DynamicSectionPinOverlay(
+            activeRouteId = currentKey.routeId,
+            registry = pinRegistry,
+            animationBudget = animationBudget,
+            modifier = Modifier.matchParentSize()
         )
     }
 }
@@ -498,6 +532,7 @@ private fun SidebarNavItem(
     selected: Boolean,
     expanded: Boolean,
     animationBudget: AnimationBudget,
+    pinRegistry: SectionPinRegistry,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
@@ -531,11 +566,18 @@ private fun SidebarNavItem(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = if (expanded) Arrangement.spacedBy(HealthSpacing.Md) else Arrangement.Center
     ) {
-        HealthNavIcon(
-            destination = destination,
-            tint = iconTint,
-            modifier = Modifier.size(HealthSpacing.IconSize)
-        )
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .sectionPinAnchor(destination.routeId, pinRegistry),
+            contentAlignment = Alignment.Center
+        ) {
+            HealthNavIcon(
+                destination = destination,
+                tint = iconTint,
+                modifier = Modifier.size(HealthSpacing.IconSize)
+            )
+        }
         AnimatedVisibility(
             visible = expanded,
             enter = fadeIn(motion.defaultEffectsSpec()),

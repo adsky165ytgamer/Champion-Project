@@ -17,12 +17,18 @@ import com.healthindia360.app.data.ExerciseType
 import com.healthindia360.app.data.InsightSource
 import com.healthindia360.app.data.InsightsReport
 import com.healthindia360.app.data.MedicineRepository
+import com.healthindia360.app.data.ReadinessDayBucket
+import com.healthindia360.app.data.ReadinessPipeline
+import com.healthindia360.app.data.ReadinessResult
+import com.healthindia360.app.data.ReadinessTargets
+import com.healthindia360.app.data.ReadinessUnitConverter
 import com.healthindia360.app.data.Repository
 import com.healthindia360.app.data.SleepDefaults
 import com.healthindia360.app.data.SleepRepository
 import com.healthindia360.app.data.StepDefaults
 import com.healthindia360.app.data.StepsRepository
 import com.healthindia360.app.data.TimeUtil
+import com.healthindia360.app.data.WaterInputUnit
 import com.healthindia360.app.python.DeterministicInsightsEngine
 import com.healthindia360.app.python.InsightsBridge
 import kotlinx.coroutines.CancellationException
@@ -58,6 +64,7 @@ data class InsightsUiState(
     val report: InsightsReport = DeterministicInsightsEngine.compute(emptySnapshot()),
     val snapshot: DailyWellnessSnapshot = emptySnapshot(),
     val sevenDayBalance: List<DayBalancePoint> = emptyList(),
+    val readinessResult: ReadinessResult = ReadinessPipeline.emptyResult(),
     val isRefreshing: Boolean = false,
     val isGeminiInsightsLoading: Boolean = false,
     val geminiSummary: String = "",
@@ -208,11 +215,12 @@ class InsightsViewModel(app: Application) : AndroidViewModel(app) {
             buildSnapshotAndHistory()
         }
         val snapshot = snapshotData.snapshot
+        val readinessResult = snapshotData.readinessResult
         val sevenDay = snapshotData.sevenDayBalance
         val activeReminders = snapshotData.activeRemindersCount
         val takenToday = snapshotData.takenTodayCount
 
-        val cacheKey = "insights:report:${snapshot.hashCode()}:$activeReminders:$takenToday"
+        val cacheKey = "insights:report:${snapshot.hashCode()}:${readinessResult.score}:${readinessResult.days.hashCode()}:$activeReminders:$takenToday"
         val summaryCacheKey = "$cacheKey:summary"
         val cachedReport = withContext(Dispatchers.IO) {
             ViewCache.getOrNull<InsightsReport>(cacheKey)
@@ -227,6 +235,7 @@ class InsightsViewModel(app: Application) : AndroidViewModel(app) {
                     report = cachedReport,
                     snapshot = snapshot,
                     sevenDayBalance = sevenDay,
+                    readinessResult = readinessResult,
                     geminiSummary = if (cachedReport.source == InsightSource.GEMINI_AI) cachedSummary else "",
                     geminiError = null,
                     isGeminiInsightsLoading = false,
@@ -237,7 +246,7 @@ class InsightsViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         val baseReport = cachedReport ?: withContext(Dispatchers.IO) {
-            InsightsBridge.computeBaseReport(snapshot).also { computed ->
+            InsightsBridge.computeBaseReport(snapshot, readinessResult).also { computed ->
                 ViewCache.put(cacheKey, computed)
             }
         }
@@ -247,6 +256,7 @@ class InsightsViewModel(app: Application) : AndroidViewModel(app) {
                 report = baseReport,
                 snapshot = snapshot,
                 sevenDayBalance = sevenDay,
+                readinessResult = readinessResult,
                 isGeminiInsightsLoading = allowAiRefinement,
                 geminiError = if (allowAiRefinement) null else it.geminiError,
                 isRefreshing = allowAiRefinement
@@ -273,6 +283,7 @@ class InsightsViewModel(app: Application) : AndroidViewModel(app) {
                     report = geminiOutcome.report,
                     snapshot = snapshot,
                     sevenDayBalance = sevenDay,
+                    readinessResult = readinessResult,
                     geminiSummary = geminiOutcome.aiSummary,
                     geminiError = null,
                     isGeminiInsightsLoading = false,
@@ -304,6 +315,7 @@ class InsightsViewModel(app: Application) : AndroidViewModel(app) {
 
     private data class SnapshotBundle(
         val snapshot: DailyWellnessSnapshot,
+        val readinessResult: ReadinessResult,
         val sevenDayBalance: List<DayBalancePoint>,
         val activeRemindersCount: Int,
         val takenTodayCount: Int
@@ -367,29 +379,61 @@ class InsightsViewModel(app: Application) : AndroidViewModel(app) {
         val stepsByDate = allSteps.groupBy { it.date }
         val exByDate = allExercises.groupBy { it.date }
         val sleepByDate = recentSleep.groupBy { it.dateKey }
-        val sleepGoalMin = (sleepGoal * 60.0).toInt()
+        val billsByDate = medicineRepo.getBills().groupBy { it.date }
 
-        val sevenDay = (6 downTo 0).map { offset ->
-            val d = todayDate.minusDays(offset.toLong())
-            val key = d.toString()
-            val label = d.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.US).take(3)
-            val wMl = waterByDate[key].orEmpty().sumOf { if (it.isDrunk) it.amountMl else 0 }
-            val sCount = stepsByDate[key].orEmpty().sumOf { it.steps }
-            val exMin = exByDate[key].orEmpty().sumOf { it.minutes }
-            val slMin = sleepByDate[key].orEmpty().sumOf { it.durationMinutes }
+        val targets = ReadinessTargets(
+            waterGoalMl = ReadinessUnitConverter.waterToMl(waterGoal, WaterInputUnit.MILLILITERS),
+            stepsGoalCount = ReadinessUnitConverter.stepsToCount(stepsGoal),
+            exerciseGoalMinutes = ReadinessUnitConverter.minutesToCount(dailyExerciseGoal),
+            sleepGoalMinutes = ReadinessUnitConverter.sleepHoursToMinutes(sleepGoal),
+            dosesTargetCount = ReadinessUnitConverter.dosesToCount(activeRemindersCount)
+        )
 
-            DayBalancePoint(
+        val buckets = ((ReadinessPipeline.WINDOW_DAYS - 1) downTo 0).map { offset ->
+            val key = todayDate.minusDays(offset.toLong()).toString()
+            val wMl = waterByDate[key].orEmpty().sumOf { entry ->
+                if (entry.isDrunk) ReadinessUnitConverter.waterToMl(entry.amountMl, WaterInputUnit.MILLILITERS) else 0L
+            }
+            val sCount = stepsByDate[key].orEmpty().sumOf { entry ->
+                ReadinessUnitConverter.stepsToCount(entry.steps)
+            }
+            val dayExercises = exByDate[key].orEmpty()
+            val exMin = dayExercises.sumOf { entry ->
+                ReadinessUnitConverter.minutesToCount(entry.minutes)
+            }
+            val hasRoutine = dayExercises.any { it.type == ExerciseEntry.EntryType.ROUTINE } || savedRoutineCount > 0
+            val slMin = sleepByDate[key].orEmpty().sumOf { entry ->
+                ReadinessUnitConverter.minutesToCount(entry.durationMinutes)
+            }
+            val dayBills = billsByDate[key].orEmpty()
+            val billsMinor = dayBills.sumOf { bill ->
+                ReadinessUnitConverter.currencyToMinorUnits(bill.amountInr)
+            }
+
+            ReadinessDayBucket(
                 dateKey = key,
-                dayLabel = label,
-                waterRatio = if (waterGoal > 0) (wMl.toFloat() / waterGoal.toFloat()).coerceIn(0f, 1f) else 0f,
-                stepsRatio = if (stepsGoal > 0) (sCount.toFloat() / stepsGoal.toFloat()).coerceIn(0f, 1f) else 0f,
-                exerciseRatio = if (dailyExerciseGoal > 0) (exMin.toFloat() / dailyExerciseGoal.toFloat()).coerceIn(0f, 1f) else 0f,
-                sleepRatio = if (sleepGoalMin > 0) (slMin.toFloat() / sleepGoalMin.toFloat()).coerceIn(0f, 1f) else 0f
+                waterMl = wMl,
+                stepsCount = sCount,
+                exerciseMinutes = exMin,
+                sleepMinutes = slMin,
+                hasRoutineBonus = hasRoutine,
+                dosesTaken = if (key == today) ReadinessUnitConverter.dosesToCount(takenTodayCount) else 0L,
+                billsLoggedCount = ReadinessUnitConverter.billsToCount(dayBills.size),
+                billsMinorUnits = billsMinor
             )
         }
 
+        val readinessResult = ReadinessPipeline.evaluate(
+            endDate = todayDate,
+            buckets = buckets,
+            targets = targets,
+            labelLocale = Locale.getDefault()
+        )
+        val sevenDay = readinessResult.toDayBalancePoints()
+
         return SnapshotBundle(
             snapshot = snapshot,
+            readinessResult = readinessResult,
             sevenDayBalance = sevenDay,
             activeRemindersCount = activeRemindersCount,
             takenTodayCount = takenTodayCount

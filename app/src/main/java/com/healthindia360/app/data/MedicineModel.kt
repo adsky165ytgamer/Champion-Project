@@ -36,7 +36,15 @@ data class MedicineReminder(
     val takenDate: String = ""
 )
 
-/** Nearby pharmacy entry (live area or verified fallback demo listing). */
+/** Draft medical bill parsed from a real receipt photo via Gemini Vision. */
+data class ScannedBillDraft(
+    val title: String,
+    val pharmacyName: String,
+    val amountInr: Double,
+    val category: String
+)
+
+/** Nearby pharmacy entry (live area or curated offline fallback listing). */
 data class NearbyPharmacy(
     val id: String,
     val name: String,
@@ -45,7 +53,9 @@ data class NearbyPharmacy(
     val isOpenNow: Boolean,
     val is24Hours: Boolean,
     val phone: String,
-    val services: String
+    val services: String,
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0
 )
 
 /**

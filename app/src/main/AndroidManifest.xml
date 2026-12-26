@@ -21,12 +21,39 @@
     <!-- Step sensor is optional: the app works with manual entry on devices without it -->
     <uses-feature android:name="android.hardware.sensor.stepcounter" android:required="false" />
 
-    <!-- Android 11+ package visibility for optional AICore verification before GenAI calls -->
+    <!-- Android 11+ package visibility for SuperCore bidirectional calls & optional AICore -->
     <queries>
         <package android:name="com.supercore.app" />
         <package android:name="com.supercore.service.package" />
         <package android:name="com.google.android.aicore" />
         <package android:name="com.samsung.android.aicore" />
+        <intent>
+            <action android:name="com.supercore.app.ACTION_SIGN_IN" />
+        </intent>
+        <intent>
+            <action android:name="com.supercore.app.ACTION_DECLARE_APP_CHANNELS" />
+        </intent>
+        <intent>
+            <action android:name="com.supercore.app.ACTION_CREATE_NOTIFICATION_CHANNEL" />
+        </intent>
+        <intent>
+            <action android:name="com.supercore.app.ACTION_RELAY_NOTIFICATION" />
+        </intent>
+        <intent>
+            <action android:name="com.supercore.app.ACTION_CANCEL_NOTIFICATION" />
+        </intent>
+        <intent>
+            <action android:name="com.supercore.app.ACTION_SYNC_PERMISSION_SNAPSHOT" />
+        </intent>
+        <intent>
+            <action android:name="com.supercore.app.ACTION_CLIENT_HOOK" />
+        </intent>
+        <intent>
+            <action android:name="com.supercore.app.ACTION_FCM_EVENT" />
+        </intent>
+        <intent>
+            <action android:name="com.supercore.app.ACTION_RELAY_FCM_DATA" />
+        </intent>
     </queries>
 
     <application
@@ -80,23 +107,35 @@
             </intent-filter>
         </service>
 
-        <!-- Zero-dependency SuperCore broker event receiver (verified sender + trust guard; no deep links) -->
+        <!-- Passive discovery hook + verified SuperCore event receiver -->
         <receiver
-            android:name=".supercore.SuperCoreEventReceiver"
+            android:name=".supercore.SuperCoreHookReceiver"
             android:exported="true">
             <intent-filter>
                 <action android:name="com.supercore.app.ACTION_CLIENT_HOOK" />
                 <action android:name="com.supercore.app.ACTION_FCM_EVENT" />
+                <action android:name="com.supercore.app.ACTION_RELAY_FCM_DATA" />
             </intent-filter>
         </receiver>
 
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.HealthIndia360.Splash">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <!-- Matches e.g. com.healthindia360.app://open/reminders/42 -->
+                <data
+                    android:scheme="${applicationId}"
+                    android:host="open" />
             </intent-filter>
         </activity>
     </application>

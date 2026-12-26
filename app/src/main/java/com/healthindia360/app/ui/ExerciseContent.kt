@@ -11,7 +11,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.healthindia360.app.data.ExerciseType
@@ -26,7 +28,10 @@ import com.healthindia360.app.ui.components.FocusSelector
 import com.healthindia360.app.ui.components.HeroExerciseCard
 import com.healthindia360.app.ui.components.IntensitySelector
 import com.healthindia360.app.ui.components.RoutineCard
+import com.healthindia360.app.ui.theme.HealthHaptics
 import com.healthindia360.app.ui.theme.HeroShape
+import com.healthindia360.app.ui.theme.LocalHapticsEnabled
+import com.projectdown.stack.adaptive.DownEdgeToEdgePolicy.downSingleSheetPadding
 
 /**
  * Exercise Tracker screen (Material 3 Expressive):
@@ -37,13 +42,17 @@ import com.healthindia360.app.ui.theme.HeroShape
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ExerciseContent(vm: ExerciseViewModel) {
+fun ExerciseContent(
+    vm: ExerciseViewModel,
+    bottomContentPadding: Dp = 0.dp
+) {
     val state by vm.state.collectAsStateWithLifecycle()
     val scroll = rememberScrollState()
 
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.ime)
             .verticalScroll(scroll)
             .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
@@ -87,7 +96,7 @@ fun ExerciseContent(vm: ExerciseViewModel) {
             }
         }
 
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(maxOf(24.dp, bottomContentPadding + 16.dp)))
     }
 }
 
@@ -107,6 +116,8 @@ private fun SectionTitle(text: String, modifier: Modifier = Modifier) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LogExerciseSection(vm: ExerciseViewModel) {
+    val view = LocalView.current
+    val hapticsEnabled = LocalHapticsEnabled.current
     var type by remember { mutableStateOf(ExerciseType.RUNNING) }
     var minutes by remember { mutableStateOf("20") }
     var distanceKm by remember { mutableStateOf("") }
@@ -118,6 +129,7 @@ private fun LogExerciseSection(vm: ExerciseViewModel) {
     fun save() {
         val mins = minutes.toIntOrNull()
         if (mins == null || mins <= 0) return
+        HealthHaptics.confirm(view, hapticsEnabled)
         val distM = distanceKm.trim().toDoubleOrNull()?.times(1000.0)
         vm.logExercise(
             exerciseType = type,
@@ -304,6 +316,8 @@ private fun RoutineBuilderSheet(
         hydrationPoints: List<HydrationPoint>
     ) -> Unit
 ) {
+    val view = LocalView.current
+    val hapticsEnabled = LocalHapticsEnabled.current
     var name by remember { mutableStateOf("Morning Run") }
     var type by remember { mutableStateOf(ExerciseType.RUNNING) }
     var targetMinutes by remember { mutableStateOf("30") }
@@ -317,14 +331,14 @@ private fun RoutineBuilderSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding()
+                .downSingleSheetPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -397,6 +411,7 @@ private fun RoutineBuilderSheet(
                 onClick = {
                     val mins = targetMinutes.toIntOrNull()
                     if (mins == null || mins <= 0 || name.isBlank()) return@Button
+                    HealthHaptics.confirm(view, hapticsEnabled)
                     val distM = targetDistanceKm.trim().toDoubleOrNull()?.times(1000.0)
                     onSave(name.trim(), type, mins, distM, customName.trim(), hydration.toList())
                 },

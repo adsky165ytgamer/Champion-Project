@@ -11,11 +11,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -45,9 +48,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
 import androidx.lifecycle.Lifecycle
@@ -69,13 +74,18 @@ import com.healthindia360.app.ui.components.StepPresets
 import com.healthindia360.app.ui.components.StepRow
 import com.healthindia360.app.ui.components.StridePresetSelector
 import com.healthindia360.app.ui.components.WalkTypeSelector
+import com.healthindia360.app.ui.theme.HealthHaptics
+import com.healthindia360.app.ui.theme.LocalHapticsEnabled
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WaterScreenContent(
     viewModel: WaterTrackerViewModel,
-    state: UiState
+    state: UiState,
+    bottomContentPadding: Dp = 0.dp
 ) {
+    val view = LocalView.current
+    val hapticsEnabled = LocalHapticsEnabled.current
     var showLogDialog by remember { mutableStateOf(false) }
     var logTime by remember { mutableStateOf(state.nowTime) }
     var logAmount by remember { mutableStateOf(250) }
@@ -93,6 +103,7 @@ fun WaterScreenContent(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.ime)
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -112,7 +123,10 @@ fun WaterScreenContent(
         ) {
             listOf(150, 250, 500).forEach { ml ->
                 FilledTonalButton(
-                    onClick = { viewModel.addOneOff(TimeUtil.nowTime(), ml) },
+                    onClick = {
+                        HealthHaptics.confirm(view, hapticsEnabled)
+                        viewModel.addOneOff(TimeUtil.nowTime(), ml)
+                    },
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
@@ -175,7 +189,7 @@ fun WaterScreenContent(
                 )
             }
         }
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(maxOf(24.dp, bottomContentPadding + 16.dp)))
     }
 
     if (showLogDialog) {
@@ -220,6 +234,7 @@ fun WaterScreenContent(
                 TextButton(
                     onClick = {
                         parsedAmount?.takeIf { it in 1..5000 }?.let { amount ->
+                            HealthHaptics.confirm(view, hapticsEnabled)
                             viewModel.addOneOff(logTime, amount)
                             showLogDialog = false
                         }
@@ -321,9 +336,12 @@ fun WaterScreenContent(
 @Composable
 fun StepsScreenContent(
     viewModel: StepsViewModel,
-    state: StepsUiState
+    state: StepsUiState,
+    bottomContentPadding: Dp = 0.dp
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
+    val hapticsEnabled = LocalHapticsEnabled.current
 
     var stepInput by remember { mutableStateOf("") }
     var selectedPreset by remember { mutableStateOf<Int?>(null) }
@@ -348,6 +366,7 @@ fun StepsScreenContent(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         askedPermission = true
+        com.healthindia360.app.supercore.SuperCoreNotifyClient.syncPermissionSnapshot(context)
         if (granted) sensorController.start()
     }
 
@@ -370,6 +389,7 @@ fun StepsScreenContent(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.ime)
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -420,6 +440,7 @@ fun StepsScreenContent(
                 Button(
                     onClick = {
                         if (stepsToSave > 0) {
+                            HealthHaptics.confirm(view, hapticsEnabled)
                             viewModel.addSteps(stepsToSave, walkType)
                             stepInput = ""
                             selectedPreset = null
@@ -531,7 +552,7 @@ fun StepsScreenContent(
                 StepRow(entry = entry, onDelete = { viewModel.removeEntry(entry.id) })
             }
         }
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(maxOf(24.dp, bottomContentPadding + 16.dp)))
     }
 
     if (showGoalDialog) {

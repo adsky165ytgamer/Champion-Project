@@ -56,10 +56,10 @@ object HealthContextBuilder {
         return buildString {
             appendLine("You are HealthIndia360's on-device wellness assistant. Answer concisely and practically using the user's real app data below.")
             appendLine("--- TODAY'S HEALTH SNAPSHOT ---")
-            appendLine("Readiness: ${insightsState.report.readinessScore}/100 (${insightsState.report.statusLabel})")
+            appendLine("Readiness (${insightsState.report.windowDays}-day): ${insightsState.report.readinessScore}/100 (${insightsState.report.statusLabel})")
             appendLine("Water: ${waterState.summary.totalMl}/${waterState.summary.goalMl} mL")
             appendLine("Steps: ${stepsState.summary.totalSteps}/${stepsState.summary.goal} (${String.format(Locale.US, "%.1f", stepsState.summary.distanceKm)} km)")
-            appendLine("Exercise: ${exerciseState.summary.totalMinutes}/60 min")
+            appendLine("Exercise: ${exerciseState.summary.totalMinutes}/${insightsState.snapshot.exerciseGoalMinutes} min")
             appendLine("Sleep: ${String.format(Locale.US, "%.1f", sleepState.summary.roundedHalfHours)}/${sleepState.summary.goalHours} hr (${sleepState.summary.consistencyLabel})")
             appendLine("Medication Reminders ($takenDoses/${medicineState.reminders.size} taken): $medsList")
             appendLine("Scanned Strips: $scansList")

@@ -29,7 +29,7 @@ object DownMotion {
 
     private val expressiveScheme: MotionScheme = MotionScheme.expressive()
 
-    fun <S> workspaceTransform(
+    fun <S> sectionTransform(
         budget: AnimationBudget,
         forward: Boolean = true
     ): ContentTransform = when (budget) {
@@ -51,10 +51,15 @@ object DownMotion {
         }
     }
 
+    fun <S> workspaceTransform(
+        budget: AnimationBudget,
+        forward: Boolean = true
+    ): ContentTransform = sectionTransform<S>(budget = budget, forward = forward)
+
     fun topLevelTransform(
         budget: AnimationBudget,
         scope: AnimatedContentTransitionScope<Int>
-    ): ContentTransform = workspaceTransform<Int>(
+    ): ContentTransform = sectionTransform<Int>(
         budget = budget,
         forward = scope.targetState >= scope.initialState
     )

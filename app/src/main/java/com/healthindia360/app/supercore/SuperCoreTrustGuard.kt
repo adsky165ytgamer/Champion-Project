@@ -28,9 +28,12 @@ sealed interface SuperCoreTrustResult {
  */
 object SuperCoreTrustGuard {
 
-    // Optional single-line fallback slot: paste real comma-separated SuperCore SHA-256 digest(s)
-    // here once extracted from the signed APK or Play Console (leave empty to read BuildConfig only).
-    private const val DEFAULT_ALLOWED_SHA256_CSV: String = ""
+    const val SUPERCORE_PACKAGE = SuperCoreContract.SUPERCORE_PACKAGE
+
+    // Verified SHA-256 signing certificate fingerprint for com.supercore.app.
+    // BuildConfig.SUPERCORE_TRUSTED_SHA256 overrides this when supplied via Gradle/CI.
+    private const val DEFAULT_ALLOWED_SHA256_CSV: String =
+        "EB:60:5A:B5:C9:C4:1F:9E:9B:D4:13:B0:25:D1:F5:9F:1E:EF:41:59:9E:4E:07:C4:A9:6C:35:08:68:AD:1B:E4"
 
     private val SHA256_HEX_REGEX = Regex("^[0-9a-f]{64}$")
 
@@ -38,10 +41,17 @@ object SuperCoreTrustGuard {
         get() = configuredDigests()
 
     fun configuredDigests(rawOverride: String? = null): List<String> {
-        val raw = rawOverride
-            ?: BuildConfig.SUPERCORE_TRUSTED_SHA256.takeIf { it.isNotBlank() }
-            ?: DEFAULT_ALLOWED_SHA256_CSV
-        return parseSha256Digests(raw)
+        if (rawOverride != null) {
+            return parseSha256Digests(rawOverride)
+        }
+        val combined = buildString {
+            append(DEFAULT_ALLOWED_SHA256_CSV)
+            if (BuildConfig.SUPERCORE_TRUSTED_SHA256.isNotBlank()) {
+                append(',')
+                append(BuildConfig.SUPERCORE_TRUSTED_SHA256)
+            }
+        }
+        return parseSha256Digests(combined)
     }
 
     fun hasConfiguredFingerprints(rawOverride: String? = null): Boolean =
@@ -75,19 +85,40 @@ object SuperCoreTrustGuard {
 
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                pm.getPackageInfo(targetPackage, PackageManager.GET_SIGNING_CERTIFICATES)
-                val matched = allowedBytes.any { sha256 ->
-                    pm.hasSigningCertificate(
-                        targetPackage,
-                        sha256,
-                        PackageManager.CERT_INPUT_SHA256
-                    )
+                val info = pm.getPackageInfo(targetPackage, PackageManager.GET_SIGNING_CERTIFICATES)
+                val signingInfo = info.signingInfo
+                val certSignatures = buildList {
+                    signingInfo?.apkContentsSigners?.let { addAll(it) }
+                    signingInfo?.signingCertificateHistory?.let { addAll(it) }
+                    if (isEmpty()) {
+                        @Suppress("DEPRECATION")
+                        info.signatures?.let { addAll(it) }
+                    }
+                }
+                val digest = MessageDigest.getInstance("SHA-256")
+                val actualDigests = certSignatures
+                    .map { bytesToColonHex(digest.digest(it.toByteArray())) }
+                    .distinct()
+                val matchedByPm = allowedBytes.any { sha256 ->
+                    runCatching {
+                        pm.hasSigningCertificate(
+                            targetPackage,
+                            sha256,
+                            PackageManager.CERT_INPUT_SHA256
+                        )
+                    }.getOrDefault(false)
+                }
+                val matched = matchedByPm || certSignatures.any { sig ->
+                    val actual = digest.digest(sig.toByteArray())
+                    allowedBytes.any { expected -> actual.contentEquals(expected) }
                 }
                 if (matched) {
                     SuperCoreTrustResult.Trusted
                 } else {
+                    val expectedSummary = allowedBytes.joinToString { bytesToColonHex(it) }
+                    val actualSummary = if (actualDigests.isEmpty()) "none" else actualDigests.joinToString()
                     SuperCoreTrustResult.UntrustedSignature(
-                        "Installed $targetPackage signing certificate does not match configured SHA-256 allowlist."
+                        "Installed $targetPackage SHA-256 [$actualSummary] does not match pinned [$expectedSummary]."
                     )
                 }
             } else {
@@ -99,6 +130,9 @@ object SuperCoreTrustGuard {
                         "Installed $targetPackage exposes no signing certificates."
                     )
                 val digest = MessageDigest.getInstance("SHA-256")
+                val actualDigests = signatures
+                    .map { bytesToColonHex(digest.digest(it.toByteArray())) }
+                    .distinct()
                 val matched = signatures.any { sig ->
                     val actual = digest.digest(sig.toByteArray())
                     allowedBytes.any { expected -> actual.contentEquals(expected) }
@@ -106,8 +140,10 @@ object SuperCoreTrustGuard {
                 if (matched) {
                     SuperCoreTrustResult.Trusted
                 } else {
+                    val expectedSummary = allowedBytes.joinToString { bytesToColonHex(it) }
+                    val actualSummary = if (actualDigests.isEmpty()) "none" else actualDigests.joinToString()
                     SuperCoreTrustResult.UntrustedSignature(
-                        "Installed $targetPackage signing certificate does not match configured SHA-256 allowlist."
+                        "Installed $targetPackage SHA-256 [$actualSummary] does not match pinned [$expectedSummary]."
                     )
                 }
             }
@@ -124,10 +160,16 @@ object SuperCoreTrustGuard {
         }
     }
 
+    private fun bytesToColonHex(bytes: ByteArray): String =
+        bytes.joinToString(":") { byte -> "%02X".format(Locale.US, byte) }
+
     fun isTrustedSuperCoreInstalled(
         context: Context,
         rawDigestsOverride: String? = null
     ): Boolean = evaluateTrust(context, rawDigestsOverride) is SuperCoreTrustResult.Trusted
+
+    fun isSuperCoreTrusted(context: Context): Boolean =
+        isTrustedSuperCoreInstalled(context)
 
     internal fun hexToBytesOrNull(hex: String): ByteArray? {
         val normalized = hex.replace(":", "").trim().lowercase(Locale.US)

@@ -47,6 +47,12 @@ sealed interface AuthSyncState {
     ) : AuthSyncState
 }
 
+data class BrokerDiagnostic(
+    val code: String,
+    val detail: String,
+    val usedFallback: Boolean
+)
+
 /**
  * Stateless pass-through client bridge for SuperCore sign-in (`com.supercore.app.ACTION_SIGN_IN`).
  *
@@ -63,6 +69,7 @@ class ClientAuthBridge(
     private val onSyncState: (AuthSyncState) -> Unit = {},
     private val onFirebaseUserReady: (FirebaseUser) -> Unit = {},
     private val onAuthError: (code: String, detail: String) -> Unit = { _, _ -> },
+    private val onBrokerDiagnostic: (BrokerDiagnostic?) -> Unit = {},
     private val firebaseAuth: FirebaseAuth? = null,
     private val trustEvaluator: (Context) -> SuperCoreTrustResult = {
         SuperCoreTrustGuard.evaluateTrust(it)
@@ -70,20 +77,28 @@ class ClientAuthBridge(
     private val credentialRequester: suspend (Context, GetCredentialRequest) -> GetCredentialResponse = { ctx, request ->
         CredentialManager.create(ctx).getCredential(ctx, request)
     },
-    private val tokenExchangerOverride: (suspend (String) -> Result<FirebaseUser>)? = null
+    private val tokenExchangerOverride: (suspend (String) -> Result<FirebaseUser>)? = null,
+    private val fallbackWebClientIdProvider: () -> String? = {
+        runCatching { activity.getString(com.healthindia360.app.R.string.google_web_client_id) }.getOrNull()
+    }
 ) {
     private val _syncState = MutableStateFlow<AuthSyncState>(AuthSyncState.Idle)
     val syncState: StateFlow<AuthSyncState> = _syncState.asStateFlow()
 
+    private val _brokerDiagnostic = MutableStateFlow<BrokerDiagnostic?>(null)
+    val brokerDiagnostic: StateFlow<BrokerDiagnostic?> = _brokerDiagnostic.asStateFlow()
+
     private var pendingWebClientId: String? = null
-    private var pendingAllowFallback: Boolean = true
+    private var pendingAllowFallback: Boolean = false
+    internal var lastLaunchedBrokerIntent: Intent? = null
+        private set
 
     internal val signInLauncher: ActivityResultLauncher<Intent> =
         activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             handleBrokerResult(result.resultCode, result.data)
         }
 
-    fun launchSignIn(webClientId: String, allowFallback: Boolean = true) {
+    fun launchSignIn(webClientId: String, allowFallback: Boolean = false) {
         if (webClientId.isBlank()) {
             reportFailure(
                 code = SuperCoreContract.ERROR_MISSING_CLIENT_ID,
@@ -94,6 +109,7 @@ class ClientAuthBridge(
 
         pendingWebClientId = webClientId
         pendingAllowFallback = allowFallback
+        emitDiagnostic(null)
 
         when (val trust = trustEvaluator(activity)) {
             SuperCoreTrustResult.Trusted -> Unit
@@ -110,7 +126,7 @@ class ClientAuthBridge(
                 return
             }
             SuperCoreTrustResult.BrokerNotInstalled -> {
-                val detail = "SuperCore broker (${SuperCoreContract.SUPERCORE_PACKAGE}) is not installed."
+                val detail = "SuperCore broker (${SuperCoreContract.SUPERCORE_PACKAGE}) is not installed on this device."
                 Log.w(TAG, "${SuperCoreContract.ERROR_UNTRUSTED_BROKER}: $detail")
                 handleUnavailableBroker(
                     webClientId = webClientId,
@@ -132,17 +148,22 @@ class ClientAuthBridge(
             }
         }
 
+        val callerAppName = resolveCallerAppName()
         val brokerIntent = Intent(SuperCoreContract.ACTION_SIGN_IN).apply {
             setPackage(SuperCoreContract.SUPERCORE_PACKAGE)
             putExtra(SuperCoreContract.EXTRA_CALLER_PACKAGE, activity.packageName)
+            putExtra(SuperCoreContract.EXTRA_CALLER_APP_NAME, callerAppName)
             putExtra(SuperCoreContract.EXTRA_WEB_CLIENT_ID, webClientId)
         }
+        lastLaunchedBrokerIntent = brokerIntent
 
+        Log.i(TAG, "Launching SuperCore sign-in broker (${SuperCoreContract.ACTION_SIGN_IN}) for ${activity.packageName}.")
         emitState(AuthSyncState.Brokering)
         try {
             signInLauncher.launch(brokerIntent)
         } catch (error: ActivityNotFoundException) {
-            val detail = "${error::class.java.simpleName}: ${error.message ?: "SuperCore sign-in unavailable."}"
+            val detail = "${error::class.java.simpleName}: No exported Activity in " +
+                "${SuperCoreContract.SUPERCORE_PACKAGE} handled ${SuperCoreContract.ACTION_SIGN_IN}."
             Log.w(TAG, "SuperCore sign-in activity unavailable: $detail")
             handleUnavailableBroker(
                 webClientId = webClientId,
@@ -162,12 +183,24 @@ class ClientAuthBridge(
         }
     }
 
+    private fun resolveCallerAppName(): String =
+        runCatching {
+            activity.getString(com.healthindia360.app.R.string.app_name)
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: "HealthIndia360"
+
     private fun handleUnavailableBroker(
         webClientId: String,
         allowFallback: Boolean,
         code: String,
         detail: String
     ) {
+        emitDiagnostic(
+            BrokerDiagnostic(
+                code = code,
+                detail = detail,
+                usedFallback = allowFallback
+            )
+        )
         if (allowFallback) {
             launchCredentialManagerFallback(webClientId)
         } else {
@@ -195,19 +228,26 @@ class ClientAuthBridge(
                 val extractedToken = data?.getStringExtra(SuperCoreContract.EXTRA_ID_TOKEN)
                 if (!extractedToken.isNullOrBlank()) {
                     ephemeralIdToken = extractedToken
+                    Log.i(TAG, "Broker returned ID token (resultCode=$resultCode); starting FirebaseAuth credential exchange.")
                 } else if (errorCode == SuperCoreContract.ERROR_CANCELLED) {
                     cancelled = true
+                    Log.i(
+                        TAG,
+                        "Broker sign-in cancelled (resultCode=$resultCode, extra_error=${errorCode ?: "none"}, extra_error_detail=${errorDetail ?: "none"})."
+                    )
                 } else {
-                    val code = errorCode ?: SuperCoreContract.ERROR_NO_CREDENTIAL
+                    val code = errorCode ?: SuperCoreContract.ERROR_EMPTY_ID_TOKEN
                     val detail = errorDetail
                         ?: "SuperCore returned RESULT_OK without a valid ID token."
-                    Log.w(TAG, "Broker handoff rejected [$code]: $detail")
-                    val webClientId = pendingWebClientId
+                    Log.w(
+                        TAG,
+                        "Broker handoff rejected (resultCode=$resultCode, extra_error=${errorCode ?: "none"}, extra_error_detail=${errorDetail ?: "none"}, code=$code): $detail"
+                    )
+                    val webClientId = pendingWebClientId ?: fallbackWebClientIdProvider()
                     if (pendingAllowFallback && !webClientId.isNullOrBlank()) {
                         pendingFallbackClientId = webClientId
-                    } else {
-                        pendingError = code to detail
                     }
+                    pendingError = code to detail
                 }
             } else {
                 // NEVER fall back when the user cancelled the sign-in prompt.
@@ -215,17 +255,23 @@ class ClientAuthBridge(
                     (resultCode == Activity.RESULT_CANCELED && errorCode.isNullOrBlank())
                 ) {
                     cancelled = true
+                    Log.i(
+                        TAG,
+                        "Broker sign-in cancelled (resultCode=$resultCode, extra_error=${errorCode ?: "none"}, extra_error_detail=${errorDetail ?: "none"})."
+                    )
                 } else {
                     val code = errorCode ?: SuperCoreContract.ERROR_PROVIDER_ERROR
                     val detail = errorDetail
                         ?: "SuperCore sign-in failed (resultCode=$resultCode, code=$code)."
-                    Log.w(TAG, "Broker sign-in failed [$code]: $detail")
-                    val webClientId = pendingWebClientId
+                    Log.w(
+                        TAG,
+                        "Broker sign-in failed (resultCode=$resultCode, extra_error=${errorCode ?: "none"}, extra_error_detail=${errorDetail ?: "none"}, code=$code): $detail"
+                    )
+                    val webClientId = pendingWebClientId ?: fallbackWebClientIdProvider()
                     if (pendingAllowFallback && !webClientId.isNullOrBlank()) {
                         pendingFallbackClientId = webClientId
-                    } else {
-                        pendingError = code to detail
                     }
+                    pendingError = code to detail
                 }
             }
         } finally {
@@ -234,17 +280,35 @@ class ClientAuthBridge(
 
         when {
             ephemeralIdToken != null -> {
+                emitDiagnostic(null)
                 val token = ephemeralIdToken
                 ephemeralIdToken = null
                 exchangeIdTokenWithFirebase(token)
             }
             cancelled -> {
+                emitDiagnostic(null)
                 emitState(AuthSyncState.Cancelled)
             }
             pendingFallbackClientId != null -> {
+                pendingError?.let { (code, detail) ->
+                    emitDiagnostic(
+                        BrokerDiagnostic(
+                            code = code,
+                            detail = detail,
+                            usedFallback = true
+                        )
+                    )
+                }
                 launchCredentialManagerFallback(pendingFallbackClientId)
             }
             pendingError != null -> {
+                emitDiagnostic(
+                    BrokerDiagnostic(
+                        code = pendingError.first,
+                        detail = pendingError.second,
+                        usedFallback = false
+                    )
+                )
                 reportFailure(pendingError.first, pendingError.second)
             }
         }
@@ -255,7 +319,10 @@ class ClientAuthBridge(
         data.removeExtra(SuperCoreContract.EXTRA_ID_TOKEN)
         data.removeExtra(SuperCoreContract.EXTRA_EMAIL)
         data.removeExtra(SuperCoreContract.EXTRA_DISPLAY_NAME)
+        data.removeExtra(SuperCoreContract.EXTRA_ERROR)
         data.removeExtra(SuperCoreContract.EXTRA_ERROR_DETAIL)
+        data.removeExtra(SuperCoreContract.EXTRA_ERROR_CODE)
+        data.removeExtra(SuperCoreContract.EXTRA_ERROR_MESSAGE)
         data.replaceExtras(Bundle())
     }
 
@@ -388,6 +455,15 @@ class ClientAuthBridge(
                 tokenForExchange = null
             }
         }
+    }
+
+    fun dismissDiagnostic() {
+        emitDiagnostic(null)
+    }
+
+    private fun emitDiagnostic(diagnostic: BrokerDiagnostic?) {
+        _brokerDiagnostic.value = diagnostic
+        onBrokerDiagnostic(diagnostic)
     }
 
     private fun emitState(state: AuthSyncState) {

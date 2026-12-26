@@ -2,6 +2,7 @@
 
 package com.projectdown.stack.ui
 
+import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.view.View
 import androidx.compose.animation.core.animateFloatAsState
@@ -21,23 +22,57 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import com.projectdown.stack.optimizer.AnimationBudget
 
 /**
- * Default-on semantic haptics respecting [LocalHapticsEnabled].
+ * Crisp, strong tactile haptics respecting [LocalHapticsEnabled].
  */
 object DownHaptics {
     fun selectionTick(view: View, enabled: Boolean) {
         if (!enabled) return
-        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+    }
+
+    fun confirm(view: View, enabled: Boolean) {
+        if (!enabled) return
+        val constant = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            HapticFeedbackConstants.CONFIRM
+        } else {
+            HapticFeedbackConstants.VIRTUAL_KEY
+        }
+        view.performHapticFeedback(constant)
     }
 
     fun confirm(haptics: HapticFeedback, enabled: Boolean) {
         if (!enabled) return
-        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+    }
+
+    fun reject(view: View, enabled: Boolean) {
+        if (!enabled) return
+        val constant = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            HapticFeedbackConstants.REJECT
+        } else {
+            HapticFeedbackConstants.LONG_PRESS
+        }
+        view.performHapticFeedback(constant)
+    }
+
+    fun toggle(view: View, enabled: Boolean, checked: Boolean) {
+        if (!enabled) return
+        val constant = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            if (checked) HapticFeedbackConstants.TOGGLE_ON else HapticFeedbackConstants.TOGGLE_OFF
+        } else {
+            HapticFeedbackConstants.VIRTUAL_KEY
+        }
+        view.performHapticFeedback(constant)
+    }
+
+    fun longPress(view: View, enabled: Boolean) {
+        if (!enabled) return
+        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
     }
 
     fun longPress(haptics: HapticFeedback, enabled: Boolean) {
@@ -50,10 +85,9 @@ object DownHaptics {
 fun rememberDownHapticTriggers(): Pair<() -> Unit, () -> Unit> {
     val enabled = LocalHapticsEnabled.current
     val view = LocalView.current
-    val haptics = LocalHapticFeedback.current
-    return remember(enabled, view, haptics) {
+    return remember(enabled, view) {
         val tick: () -> Unit = { DownHaptics.selectionTick(view, enabled) }
-        val confirm: () -> Unit = { DownHaptics.confirm(haptics, enabled) }
+        val confirm: () -> Unit = { DownHaptics.confirm(view, enabled) }
         tick to confirm
     }
 }
@@ -72,7 +106,6 @@ fun Modifier.expressivePress(
 ): Modifier = composed {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
-    val haptics = LocalHapticFeedback.current
     val view = LocalView.current
     val hapticsEnabled = LocalHapticsEnabled.current
     val indication = LocalIndication.current
@@ -99,7 +132,7 @@ fun Modifier.expressivePress(
             indication = indication,
             onLongClick = if (onLongClick != null) {
                 {
-                    DownHaptics.longPress(haptics, hapticsEnabled)
+                    DownHaptics.longPress(view, hapticsEnabled)
                     onLongClick()
                 }
             } else null,

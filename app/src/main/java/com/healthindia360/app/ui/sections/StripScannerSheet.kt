@@ -1,4 +1,4 @@
-package com.healthindia360.app.ui.workspaces
+package com.healthindia360.app.ui.sections
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -9,15 +9,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -26,9 +24,11 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -47,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -55,21 +56,20 @@ import androidx.compose.ui.unit.dp
 import com.healthindia360.app.data.MedicineStripParser
 import com.healthindia360.app.ui.MedicineUiState
 import com.healthindia360.app.ui.MedicineViewModel
+import com.healthindia360.app.ui.theme.HealthHaptics
 import com.healthindia360.app.ui.theme.HealthSpacing
+import com.healthindia360.app.ui.theme.LocalHapticsEnabled
 import com.healthindia360.app.ui.theme.TabularMonoStyle
 import com.healthindia360.app.ui.theme.expressivePress
 import com.healthindia360.app.ui.theme.semanticColors
+import com.projectdown.stack.adaptive.DownEdgeToEdgePolicy.downSingleSheetPadding
 import java.util.Locale
 
 /**
- * Extracted Medicine Strip Scanner sheet with full OCR parity:
- * - Zero-permission Photo Picker & Camera preview
- * - Clear source badge distinguishing Camera/Gallery capture vs. Sample Fallback
- * - Full parsed metadata: manufacturer, composition, expiry, MRP, usageNote
- * - Collapsible raw extracted text inspector
- * - Manual raw text parser & direct Schedule Dose handoff
+ * Extracted Medicine Strip Scanner sheet backed by Gemini Vision, single-owner sheet insets,
+ * and strong tactile haptics.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun StripScannerSheet(
     vm: MedicineViewModel,
@@ -79,6 +79,8 @@ fun StripScannerSheet(
 ) {
     val colors = MaterialTheme.colorScheme
     val semantics = MaterialTheme.semanticColors
+    val view = LocalView.current
+    val hapticsEnabled = LocalHapticsEnabled.current
     val ocr = state.ocrResult
     var rawDraft by rememberSaveable(ocr.rawText) { mutableStateOf(ocr.rawText) }
     var showRawText by rememberSaveable { mutableStateOf(false) }
@@ -100,6 +102,7 @@ fun StripScannerSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
         containerColor = colors.surfaceContainerLow,
         contentColor = colors.onSurface,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
@@ -107,6 +110,7 @@ fun StripScannerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .downSingleSheetPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = HealthSpacing.Lg)
                 .padding(bottom = HealthSpacing.Xxl)
@@ -148,12 +152,41 @@ fun StripScannerSheet(
                 modifier = Modifier.testTag("ocr_status_message")
             )
 
+            if (state.isScanningOcr) {
+                LinearWavyProgressIndicator(
+                    color = colors.primary,
+                    trackColor = colors.surfaceContainerHighest,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ocr_scanning_progress")
+                )
+            }
+
+            if (state.ocrErrorMessage != null) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = colors.errorContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = state.ocrErrorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onErrorContainer,
+                        modifier = Modifier.padding(horizontal = HealthSpacing.Md, vertical = HealthSpacing.Sm)
+                    )
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
             ) {
                 Button(
-                    onClick = { cameraLauncher.launch(null) },
+                    onClick = {
+                        HealthHaptics.selectionTick(view, hapticsEnabled)
+                        cameraLauncher.launch(null)
+                    },
+                    enabled = !state.isScanningOcr,
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = HealthSpacing.TouchTarget)
@@ -163,10 +196,12 @@ fun StripScannerSheet(
                 }
                 OutlinedButton(
                     onClick = {
+                        HealthHaptics.selectionTick(view, hapticsEnabled)
                         photoPickerLauncher.launch(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                         )
                     },
+                    enabled = !state.isScanningOcr,
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = HealthSpacing.TouchTarget)
@@ -189,7 +224,6 @@ fun StripScannerSheet(
                 )
             }
 
-            // Sample fallback preset selector
             Column(verticalArrangement = Arrangement.spacedBy(HealthSpacing.Xs)) {
                 Text(
                     text = "Sample presets",
@@ -206,7 +240,10 @@ fun StripScannerSheet(
                         val selected = ocr.medicineName == sample.medicineName && isSampleSource
                         FilterChip(
                             selected = selected,
-                            onClick = { vm.loadSampleStrip(idx) },
+                            onClick = {
+                                HealthHaptics.selectionTick(view, hapticsEnabled)
+                                vm.loadSampleStrip(idx)
+                            },
                             label = { Text(sample.medicineName, maxLines = 1) },
                             modifier = Modifier.heightIn(min = HealthSpacing.TouchTarget)
                         )
@@ -214,7 +251,6 @@ fun StripScannerSheet(
                 }
             }
 
-            // Parsed strip details card (manufacturer + usageNote + MRP + expiry)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -244,7 +280,11 @@ fun StripScannerSheet(
                     }
                     Column(horizontalAlignment = Alignment.End) {
                         Text(
-                            text = "MRP ₹${String.format(Locale.US, "%.2f", ocr.mrpInr)}",
+                            text = if (ocr.mrpInr > 0.0) {
+                                "MRP ₹${String.format(Locale.US, "%.2f", ocr.mrpInr)}"
+                            } else {
+                                "MRP —"
+                            },
                             style = TabularMonoStyle,
                             fontWeight = FontWeight.SemiBold,
                             color = colors.onSurface
@@ -264,7 +304,6 @@ fun StripScannerSheet(
                 DetailLine(label = "Usage guidance", value = ocr.usageNote, testTag = "ocr_usage_note")
             }
 
-            // Collapsible raw OCR text inspector & re-parser
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -318,7 +357,10 @@ fun StripScannerSheet(
                             horizontalArrangement = Arrangement.End
                         ) {
                             OutlinedButton(
-                                onClick = { vm.parseStripText(rawDraft) },
+                                onClick = {
+                                    HealthHaptics.confirm(view, hapticsEnabled)
+                                    vm.parseStripText(rawDraft)
+                                },
                                 modifier = Modifier
                                     .heightIn(min = HealthSpacing.TouchTarget)
                                     .testTag("ocr_parse_text_button")
@@ -332,6 +374,7 @@ fun StripScannerSheet(
 
             Button(
                 onClick = {
+                    HealthHaptics.confirm(view, hapticsEnabled)
                     onScheduleFromScan(
                         ocr.medicineName,
                         ocr.strength,

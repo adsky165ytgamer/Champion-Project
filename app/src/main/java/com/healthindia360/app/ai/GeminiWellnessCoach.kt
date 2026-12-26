@@ -221,7 +221,7 @@ class GeminiWellnessCoach {
             appendLine("- Exercise: ${snapshot.exerciseMinutes} / ${snapshot.exerciseGoalMinutes} min, sessions=${snapshot.exerciseCount}, last=${snapshot.lastExerciseType ?: "None"} (score ${baseReport.pillarScores.exercise}/100)")
             appendLine("- Sleep: ${snapshot.sleepRoundedHalfHours} / ${snapshot.sleepGoalHours} hr, 7-day avg=${snapshot.sleepSevenDayAvgHalfHours} hr (${snapshot.sleepConsistencyLabel}, score ${baseReport.pillarScores.sleep}/100)")
             appendLine("- Medicine reminders today: $takenTodayCount / $activeRemindersCount taken")
-            appendLine("- Readiness score: ${baseReport.readinessScore}/100 (${baseReport.statusLabel})")
+            appendLine("- ${baseReport.windowDays}-day readiness score: ${baseReport.readinessScore}/100 (${baseReport.statusLabel})")
             appendLine("Recommendations to personalize (keep exact ids):")
             baseReport.recommendations.forEach { rec ->
                 appendLine("  * id=\"${rec.id}\", pillar=${rec.pillar.label}, title=\"${rec.title}\", baseline=\"${rec.guidance}\"")
@@ -291,7 +291,7 @@ class GeminiWellnessCoach {
     ): String {
         val contextualPrompt = buildString {
             appendLine("Current user metrics (${snapshot.dateKey}):")
-            appendLine("Water ${snapshot.waterTotalMl}/${snapshot.waterGoalMl} ml | Steps ${snapshot.stepsTotal}/${snapshot.stepsGoal} | Exercise ${snapshot.exerciseMinutes}/${snapshot.exerciseGoalMinutes} min | Sleep ${snapshot.sleepRoundedHalfHours}/${snapshot.sleepGoalHours} hr | Readiness ${report.readinessScore}/100 (${report.statusLabel}) | Meds taken $takenTodayCount/$activeRemindersCount.")
+            appendLine("Water ${snapshot.waterTotalMl}/${snapshot.waterGoalMl} ml | Steps ${snapshot.stepsTotal}/${snapshot.stepsGoal} | Exercise ${snapshot.exerciseMinutes}/${snapshot.exerciseGoalMinutes} min | Sleep ${snapshot.sleepRoundedHalfHours}/${snapshot.sleepGoalHours} hr | ${report.windowDays}-day readiness ${report.readinessScore}/100 (${report.statusLabel}) | Meds taken $takenTodayCount/$activeRemindersCount.")
             appendLine()
             append("User question: ")
             append(userQuestion.trim())

@@ -33,19 +33,19 @@ val DownClinicalDarkColorScheme: ColorScheme = darkColorScheme(
     onTertiary = Color(0xFF282E50),
     tertiaryContainer = Color(0xFF3E4468),
     onTertiaryContainer = Color(0xFFE0E3FA),
-    background = Color(0xFF0E1117),
-    onBackground = Color(0xFFE4E9F2),
-    surface = Color(0xFF0E1117),
-    onSurface = Color(0xFFE4E9F2),
-    surfaceVariant = Color(0xFF232A36),
-    onSurfaceVariant = Color(0xFF9AA5B8),
-    surfaceContainerLowest = Color(0xFF090B0F),
-    surfaceContainerLow = Color(0xFF141821),
-    surfaceContainer = Color(0xFF1A1F2A),
-    surfaceContainerHigh = Color(0xFF212734),
-    surfaceContainerHighest = Color(0xFF293142),
-    outline = Color(0xFF424C5E),
-    outlineVariant = Color(0xFF2A3242),
+    background = Color(0xFF0F141A),
+    onBackground = Color(0xFFE6ECF4),
+    surface = Color(0xFF0F141A),
+    onSurface = Color(0xFFE6ECF4),
+    surfaceVariant = Color(0xFF232B36),
+    onSurfaceVariant = Color(0xFFA2AEBF),
+    surfaceContainerLowest = Color(0xFF0A0E12),
+    surfaceContainerLow = Color(0xFF151B23),
+    surfaceContainer = Color(0xFF1B222C),
+    surfaceContainerHigh = Color(0xFF222A36),
+    surfaceContainerHighest = Color(0xFF2B3442),
+    outline = Color(0xFF475366),
+    outlineVariant = Color(0xFF2D3646),
     error = Color(0xFFFFB4AB),
     onError = Color(0xFF690005),
     errorContainer = Color(0xFF561519),
@@ -54,7 +54,7 @@ val DownClinicalDarkColorScheme: ColorScheme = darkColorScheme(
 
 /**
  * Grounded clinical expressive light fallback scheme built on official
- * [expressiveLightColorScheme].
+ * [expressiveLightColorScheme] with crisp surface hierarchy and high-contrast ink.
  */
 val DownClinicalLightColorScheme: ColorScheme = expressiveLightColorScheme().copy(
     primary = Color(0xFF0D5C63),
@@ -68,7 +68,24 @@ val DownClinicalLightColorScheme: ColorScheme = expressiveLightColorScheme().cop
     tertiary = Color(0xFF545184),
     onTertiary = Color(0xFFFFFFFF),
     tertiaryContainer = Color(0xFFE2DFFF),
-    onTertiaryContainer = Color(0xFF191547)
+    onTertiaryContainer = Color(0xFF191547),
+    background = Color(0xFFF6F9FB),
+    onBackground = Color(0xFF101820),
+    surface = Color(0xFFF6F9FB),
+    onSurface = Color(0xFF101820),
+    surfaceVariant = Color(0xFFDDE5ED),
+    onSurfaceVariant = Color(0xFF435060),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFF0F4F8),
+    surfaceContainer = Color(0xFFE8EEF4),
+    surfaceContainerHigh = Color(0xFFDFE7EF),
+    surfaceContainerHighest = Color(0xFFD4DEE8),
+    outline = Color(0xFF6D7B8D),
+    outlineVariant = Color(0xFFC2CEDB),
+    error = Color(0xFFBA1A1A),
+    onError = Color(0xFFFFFFFF),
+    errorContainer = Color(0xFFFFDAD6),
+    onErrorContainer = Color(0xFF410002)
 )
 
 /**

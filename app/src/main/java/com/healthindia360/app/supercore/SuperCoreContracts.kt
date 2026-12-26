@@ -8,10 +8,16 @@ object SuperCoreContract {
 
     const val ACTION_CLIENT_HOOK = "com.supercore.app.ACTION_CLIENT_HOOK"
     const val ACTION_SIGN_IN = "com.supercore.app.ACTION_SIGN_IN"
-    const val ACTION_DISPATCH_NOTIFICATION = "com.supercore.app.ACTION_DISPATCH_NOTIFICATION"
+    const val ACTION_DECLARE_APP_CHANNELS = "com.supercore.app.ACTION_DECLARE_APP_CHANNELS"
+    const val ACTION_CREATE_NOTIFICATION_CHANNEL = "com.supercore.app.ACTION_CREATE_NOTIFICATION_CHANNEL"
+    const val ACTION_RELAY_NOTIFICATION = "com.supercore.app.ACTION_RELAY_NOTIFICATION"
+    const val ACTION_CANCEL_NOTIFICATION = "com.supercore.app.ACTION_CANCEL_NOTIFICATION"
+    const val ACTION_SYNC_PERMISSION_SNAPSHOT = "com.supercore.app.ACTION_SYNC_PERMISSION_SNAPSHOT"
     const val ACTION_FCM_EVENT = "com.supercore.app.ACTION_FCM_EVENT"
+    const val ACTION_RELAY_FCM_DATA = "com.supercore.app.ACTION_RELAY_FCM_DATA"
 
     const val EXTRA_CALLER_PACKAGE = "extra_caller_package"
+    const val EXTRA_CALLER_APP_NAME = "extra_caller_app_name"
     const val EXTRA_WEB_CLIENT_ID = "extra_web_client_id"
     const val EXTRA_REDIRECT_URI = "extra_redirect_uri"
 
@@ -28,18 +34,17 @@ object SuperCoreContract {
     const val ERROR_CALLER_PACKAGE_MISMATCH = "CALLER_PACKAGE_MISMATCH"
     const val ERROR_CANCELLED = "CANCELLED"
     const val ERROR_NO_CREDENTIAL = "NO_CREDENTIAL"
+    const val ERROR_EMPTY_ID_TOKEN = "EMPTY_ID_TOKEN"
     const val ERROR_PROVIDER_ERROR = "PROVIDER_ERROR"
     const val ERROR_INVALID_REDIRECT_URI = "INVALID_REDIRECT_URI"
     const val ERROR_UNTRUSTED_BROKER = "UNTRUSTED_BROKER"
     const val ERROR_MISSING_BROKER_FINGERPRINT = "MISSING_BROKER_FINGERPRINT"
 
     const val PAYLOAD_VERSION = "1"
-    const val MAX_LARGE_ICON_BYTES = 64 * 1024
 }
 
 /**
- * Exact FCM & notification relay extras/channel constants for SuperCore.
- * Uses structured metadata (`event_type`, `route_key`, `entity_id`) without deep links.
+ * Exact v1 notification relay, dynamic channel, FCM, and permission-snapshot extras for SuperCore.
  */
 object SuperCoreFcmContract {
     const val EXTRA_PAYLOAD_VERSION = "extra_payload_version"
@@ -48,15 +53,38 @@ object SuperCoreFcmContract {
     const val EXTRA_ROUTE_KEY = "route_key"
     const val EXTRA_ENTITY_ID = "entity_id"
 
-    const val EXTRA_NOTIFICATION_TITLE = "extra_notification_title"
-    const val EXTRA_NOTIFICATION_BODY = "extra_notification_body"
-    const val EXTRA_CHANNEL_ID = "extra_channel_id"
-    const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
-    const val EXTRA_LARGE_ICON_BYTES = "extra_large_icon_bytes"
-    const val EXTRA_PRIORITY = "extra_priority"
+    const val EXTRA_TITLE = "extra_title"
+    const val EXTRA_BODY = "extra_body"
+    const val EXTRA_SHAPE = "extra_shape"
+    const val EXTRA_SUBTEXT = "extra_subtext"
+    const val EXTRA_ROUTE_URI = "extra_route_uri"
+    const val EXTRA_DEEP_LINK = "extra_deep_link"
+    const val EXTRA_TAG = "extra_tag"
+    const val EXTRA_COLLAPSE_KEY = "extra_collapse_key"
+    const val EXTRA_MESSAGE_ID = "extra_message_id"
+    const val EXTRA_GROUP_KEY = "extra_group_key"
+    const val EXTRA_PRIORITY_HINT = "extra_priority_hint"
+    const val EXTRA_ONGOING = "extra_ongoing"
+    const val EXTRA_ACTIONS_JSON = "extra_actions_json"
+    const val EXTRA_LINES = "extra_lines"
+    const val EXTRA_PROGRESS_CURRENT = "extra_progress_current"
+    const val EXTRA_PROGRESS_MAX = "extra_progress_max"
+    const val EXTRA_PROGRESS_INDETERMINATE = "extra_progress_indeterminate"
+    const val EXTRA_CANCEL_ALL = "extra_cancel_all"
 
-    const val CHANNEL_GENERAL = "supercore_general"
-    const val CHANNEL_REMINDERS = "supercore_reminders"
-    const val CHANNEL_ALERTS = "supercore_alerts"
-    const val CHANNEL_SERVICE_STATUS = "supercore_service_status"
+    // Dynamic per-app notification channel declaration & creation extras
+    const val EXTRA_CHANNEL_ID = "extra_channel_id"
+    const val EXTRA_CHANNELS_JSON = "extra_channels_json"
+    const val EXTRA_CHANNEL_SLUG = "extra_channel_slug"
+    const val EXTRA_CHANNEL_NAME = "extra_channel_name"
+    const val EXTRA_CHANNEL_DESCRIPTION = "extra_channel_description"
+    const val EXTRA_IMPORTANCE_HINT = "extra_importance_hint"
+
+    // Permission snapshot telemetry extras
+    const val EXTRA_DECLARED_PERMISSIONS = "extra_declared_permissions"
+    const val EXTRA_GRANTED_PERMISSIONS = "extra_granted_permissions"
+    const val EXTRA_DENIED_PERMISSIONS = "extra_denied_permissions"
+    const val EXTRA_ACTIVELY_USED_KEYS = "extra_actively_used_keys"
+    const val EXTRA_REPORTED_AT_MS = "extra_reported_at_ms"
+    const val EXTRA_PERMISSION_SNAPSHOT_JSON = "extra_permission_snapshot_json"
 }

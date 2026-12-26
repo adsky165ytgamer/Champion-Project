@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.google.firebase.auth.FirebaseUser
 import com.healthindia360.app.HealthIndia360App
 import com.healthindia360.app.supercore.AuthSyncState
+import com.healthindia360.app.supercore.BrokerDiagnostic
 import com.healthindia360.app.sync.HealthSyncManager
 import com.healthindia360.app.sync.SyncMenuUiState
 import com.projectdown.stack.adaptive.DownAuthAdaptiveConfig
@@ -39,6 +40,9 @@ class CloudSyncViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val _brokerAuthState = MutableStateFlow<AuthSyncState>(AuthSyncState.Idle)
     val brokerAuthState: StateFlow<AuthSyncState> = _brokerAuthState.asStateFlow()
+
+    private val _brokerDiagnostic = MutableStateFlow<BrokerDiagnostic?>(null)
+    val brokerDiagnostic: StateFlow<BrokerDiagnostic?> = _brokerDiagnostic.asStateFlow()
 
     private val adaptiveAuthConfig = DownAuthAdaptiveConfig(
         preventAuthCrash = true,
@@ -167,8 +171,20 @@ class CloudSyncViewModel(application: Application) : AndroidViewModel(applicatio
             photoUrl = firebaseUser.photoUrl?.toString()
         )
         viewModelScope.launch {
+            runCatching {
+                com.healthindia360.app.supercore.SuperCoreNotifyClient.declareAppChannels(app)
+                com.healthindia360.app.supercore.SuperCoreNotifyClient.syncPermissionSnapshot(app)
+            }
             syncManager.syncNow(reason = "supercore_sign_in")
         }
+    }
+
+    fun onBrokerDiagnosticChanged(diagnostic: BrokerDiagnostic?) {
+        _brokerDiagnostic.value = diagnostic
+    }
+
+    fun dismissBrokerDiagnostic() {
+        _brokerDiagnostic.value = null
     }
 
     fun onBrokerAuthError(code: String, detail: String) {
@@ -214,6 +230,10 @@ class CloudSyncViewModel(application: Application) : AndroidViewModel(applicatio
                                     email = firebaseUser.email ?: session.email,
                                     photoUrl = firebaseUser.photoUrl?.toString()
                                 )
+                                runCatching {
+                                    com.healthindia360.app.supercore.SuperCoreNotifyClient.declareAppChannels(app)
+                                    com.healthindia360.app.supercore.SuperCoreNotifyClient.syncPermissionSnapshot(app)
+                                }
                                 syncManager.syncNow(reason = syncReason)
                             }
                             .onFailure { error ->

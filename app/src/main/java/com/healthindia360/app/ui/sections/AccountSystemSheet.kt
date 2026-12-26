@@ -1,4 +1,4 @@
-package com.healthindia360.app.ui.workspaces
+package com.healthindia360.app.ui.sections
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -55,29 +56,31 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.healthindia360.app.supercore.AuthSyncState
+import com.healthindia360.app.supercore.BrokerDiagnostic
 import com.healthindia360.app.sync.SyncMenuUiState
 import com.healthindia360.app.sync.SyncStatus
+import com.healthindia360.app.ui.theme.HealthHaptics
 import com.healthindia360.app.ui.theme.HealthSpacing
+import com.healthindia360.app.ui.theme.LocalHapticsEnabled
 import com.healthindia360.app.ui.theme.TabularMonoStyle
 import com.healthindia360.app.ui.theme.expressivePress
 import com.healthindia360.app.ui.theme.semanticColors
 import com.projectdown.stack.adaptive.DownAuthFeedbackEvent
+import com.projectdown.stack.adaptive.DownEdgeToEdgePolicy.downSingleSheetPadding
 import com.projectdown.stack.optimizer.AnimationBudget
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Clinical Account & Sync ModalBottomSheet:
- * - Google account sign-in / switch / sign-out
- * - One-tap Sync, local JSON Backup export, and Health Hub shortcut
- * - Haptics and automatic cloud sync preferences
+ * Clinical Account & Sync ModalBottomSheet with paired `on*Container` icon & label contrast.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -85,6 +88,7 @@ fun AccountSystemSheet(
     syncState: SyncMenuUiState,
     authFeedback: DownAuthFeedbackEvent?,
     brokerAuthState: AuthSyncState = AuthSyncState.Idle,
+    brokerDiagnostic: BrokerDiagnostic? = null,
     hapticsEnabled: Boolean,
     @Suppress("UNUSED_PARAMETER") animationBudget: AnimationBudget,
     onDismiss: () -> Unit,
@@ -100,6 +104,7 @@ fun AccountSystemSheet(
     onFcmNudgeToggle: (Boolean) -> Unit,
     onHapticsToggle: (Boolean) -> Unit,
     onDismissAuthFeedback: () -> Unit,
+    onDismissBrokerDiagnostic: () -> Unit = {},
     onOpenHealthHub: () -> Unit
 ) {
     val context = LocalContext.current
@@ -141,17 +146,18 @@ fun AccountSystemSheet(
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = colors.surfaceContainerLow,
         contentColor = colors.onSurface,
+        contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .downSingleSheetPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = HealthSpacing.Lg)
                 .padding(bottom = HealthSpacing.Xxl),
             verticalArrangement = Arrangement.spacedBy(HealthSpacing.Md)
         ) {
-            // Identity header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -207,15 +213,55 @@ fun AccountSystemSheet(
                     ) {
                         LoadingIndicator(modifier = Modifier.size(22.dp))
                         Text(
-                            text = if (brokerAuthState is AuthSyncState.Brokering) {
-                                "Signing in with Google..."
-                            } else {
-                                "Completing Firebase sign-in..."
+                            text = when {
+                                brokerAuthState is AuthSyncState.ExchangingWithApp ->
+                                    "Completing Firebase sign-in..."
+                                brokerDiagnostic?.usedFallback == true ->
+                                    "Using Google Sign-In fallback..."
+                                else ->
+                                    "Opening SuperCore sign-in..."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onPrimaryContainer,
                             modifier = Modifier.weight(1f)
                         )
+                    }
+                }
+            }
+
+            if (brokerDiagnostic != null && (brokerDiagnostic.usedFallback || authFeedback == null)) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = colors.secondaryContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("account_broker_diagnostic_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = HealthSpacing.Md, vertical = HealthSpacing.Sm),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Info,
+                            contentDescription = "SuperCore broker diagnostic",
+                            tint = colors.onSecondaryContainer,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = if (brokerDiagnostic.usedFallback) {
+                                "SuperCore fallback [${brokerDiagnostic.code}]: ${brokerDiagnostic.detail}"
+                            } else {
+                                "SuperCore [${brokerDiagnostic.code}]: ${brokerDiagnostic.detail}"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSecondaryContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = onDismissBrokerDiagnostic,
+                            modifier = Modifier.heightIn(min = HealthSpacing.TouchTarget)
+                        ) { Text("OK", color = colors.onSecondaryContainer) }
                     }
                 }
             }
@@ -235,7 +281,7 @@ fun AccountSystemSheet(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Info,
-                            contentDescription = null,
+                            contentDescription = "Authentication feedback",
                             tint = colors.onErrorContainer,
                             modifier = Modifier.size(18.dp)
                         )
@@ -253,7 +299,7 @@ fun AccountSystemSheet(
                 }
             }
 
-            // 3 Quick Action Tiles: Sync / Backup / Health
+            // 3 Quick Action Tiles: Sync / Backup / Health (guaranteed container/onContainer contrast)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
@@ -261,7 +307,7 @@ fun AccountSystemSheet(
                 QuickSheetTile(
                     icon = Icons.Outlined.Refresh,
                     label = "Sync",
-                    accent = colors.primary,
+                    onContainer = colors.onPrimaryContainer,
                     container = colors.primaryContainer,
                     onClick = {
                         if (syncState.isSignedIn) onSyncNowClick() else onSignInClick()
@@ -273,7 +319,7 @@ fun AccountSystemSheet(
                 QuickSheetTile(
                     icon = Icons.Outlined.CheckCircle,
                     label = "Backup",
-                    accent = semantics.positive,
+                    onContainer = semantics.onPositiveContainer,
                     container = semantics.positiveContainer,
                     onClick = { backupLauncher.launch("healthindia360-backup.json") },
                     modifier = Modifier
@@ -283,7 +329,7 @@ fun AccountSystemSheet(
                 QuickSheetTile(
                     icon = Icons.Filled.Favorite,
                     label = "Health",
-                    accent = semantics.info,
+                    onContainer = semantics.onInfoContainer,
                     container = semantics.infoContainer,
                     onClick = {
                         onDismiss()
@@ -304,7 +350,6 @@ fun AccountSystemSheet(
                 )
             }
 
-            // Auth controls
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
@@ -347,7 +392,6 @@ fun AccountSystemSheet(
                 }
             }
 
-            // Sync status card (clean user-facing metrics only)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -393,7 +437,6 @@ fun AccountSystemSheet(
                 }
             }
 
-            // Preferences (Haptics + Sync toggles)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -427,7 +470,45 @@ fun AccountSystemSheet(
                 )
             }
 
-            // Destructive actions behind confirmation dialogs
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        com.healthindia360.app.supercore.SuperCoreNotifyClient.openChannelSettings(
+                            context,
+                            com.healthindia360.app.supercore.SuperCoreNotifyClient.SLUG_MED_REMINDERS
+                        )
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = HealthSpacing.TouchTarget)
+                        .testTag("account_notification_channels_button")
+                ) {
+                    Text("Notification channels", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                OutlinedButton(
+                    onClick = {
+                        val declared = com.healthindia360.app.supercore.SuperCoreNotifyClient.declareAppChannels(context)
+                        val synced = com.healthindia360.app.supercore.SuperCoreNotifyClient.syncPermissionSnapshot(context)
+                        backupStatus = if (declared || synced) {
+                            "SuperCore channels & permissions synced."
+                        } else {
+                            "SuperCore Hub not active on this device."
+                        }
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = HealthSpacing.TouchTarget)
+                        .testTag("account_sync_permissions_button")
+                ) {
+                    Text("Sync permissions", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
@@ -521,29 +602,28 @@ fun AccountSystemSheet(
 private fun QuickSheetTile(
     icon: ImageVector,
     label: String,
-    accent: Color,
+    onContainer: Color,
     container: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val colors = MaterialTheme.colorScheme
     Column(
         modifier = modifier
             .heightIn(min = 76.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(container)
-            .border(1.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(16.dp))
+            .border(1.dp, onContainer.copy(alpha = 0.22f), RoundedCornerShape(16.dp))
             .expressivePress(role = Role.Button, onClick = onClick)
             .padding(HealthSpacing.Md),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
     ) {
-        Icon(imageVector = icon, contentDescription = label, tint = accent, modifier = Modifier.size(22.dp))
+        Icon(imageVector = icon, contentDescription = label, tint = onContainer, modifier = Modifier.size(22.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold,
-            color = colors.onSurface,
+            color = onContainer,
             maxLines = 1
         )
     }
@@ -577,6 +657,8 @@ private fun SettingToggleRow(
     testTag: String? = null
 ) {
     val colors = MaterialTheme.colorScheme
+    val view = LocalView.current
+    val hapticsEnabled = LocalHapticsEnabled.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -593,7 +675,10 @@ private fun SettingToggleRow(
         )
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
+            onCheckedChange = { next ->
+                HealthHaptics.toggle(view, hapticsEnabled || next, next)
+                onCheckedChange(next)
+            },
             modifier = if (testTag != null) Modifier.testTag(testTag) else Modifier
         )
     }

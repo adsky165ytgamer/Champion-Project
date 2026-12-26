@@ -1,28 +1,27 @@
 package com.healthindia360.app.ui
 
-import android.Manifest
-import android.annotation.SuppressLint
 import android.app.Application
-import android.content.Context
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.location.Location
-import android.location.LocationManager
 import android.net.Uri
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.healthindia360.app.HealthIndia360App
+import com.healthindia360.app.ai.MedicineVisionScanner
+import com.healthindia360.app.ai.ensureAppCheckConfigured
 import com.healthindia360.app.data.MedicineBill
 import com.healthindia360.app.data.MedicineReminder
 import com.healthindia360.app.data.MedicineRepository
 import com.healthindia360.app.data.MedicineStripParser
 import com.healthindia360.app.data.NearbyPharmacy
+import com.healthindia360.app.data.NearbyPharmacyService
 import com.healthindia360.app.data.OcrStripResult
+import com.healthindia360.app.data.ScannedBillDraft
 import com.healthindia360.app.data.TimeUtil
 import com.healthindia360.app.sync.HealthSyncManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,27 +35,40 @@ data class MedicineUiState(
     val ocrResult: OcrStripResult = MedicineStripParser.sampleStrips.first(),
     val ocrPreviewBitmap: Bitmap? = null,
     val ocrStatusMessage: String = "Ready to scan strip or load a sample.",
+    val isScanningOcr: Boolean = false,
+    val ocrErrorMessage: String? = null,
+    val isScanningBill: Boolean = false,
+    val billScanDraft: ScannedBillDraft? = null,
+    val billScanError: String? = null,
+    val billScanPreview: Bitmap? = null,
     val bills: List<MedicineBill> = emptyList(),
     val totalBillsInr: Double = 0.0,
     val reminders: List<MedicineReminder> = emptyList(),
     val activeReminderCount: Int = 0,
     val takenTodayCount: Int = 0,
     val pharmacies: List<NearbyPharmacy> = MedicineStripParser.fallbackPharmacies,
-    val locationStatus: String = "MG Road · Bengaluru (sample directory)",
+    val locationStatus: String = "Tap Use location for live nearby pharmacies",
+    val isLoadingPharmacies: Boolean = false,
+    val isLivePharmacyList: Boolean = false,
     val pharmacyQuery: String = "",
     val only24Hours: Boolean = false
 )
 
 /**
- * Coordinates Medicine features: OCR Strip Scan, Bill Tracker, Medication Reminders,
- * and Nearby Pharmacies with safe local persistence and cloud sync.
+ * Coordinates Medicine features: Gemini Vision Strip & Receipt Scan, Bill Tracker,
+ * Medication Reminders, and live Nearby Pharmacies with safe local persistence and cloud sync.
  */
 class MedicineViewModel(app: Application) : AndroidViewModel(app) {
 
     private val repo = MedicineRepository(app)
+    private val visionScanner by lazy { MedicineVisionScanner() }
 
     private val _state = MutableStateFlow(MedicineUiState())
     val state: StateFlow<MedicineUiState> = _state.asStateFlow()
+
+    private var ocrJob: Job? = null
+    private var billScanJob: Job? = null
+    private var pharmacyJob: Job? = null
 
     private fun syncManager(): HealthSyncManager? =
         (getApplication<Application>() as? HealthIndia360App)?.syncManager
@@ -83,12 +95,15 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadSampleStrip(index: Int) {
+        ocrJob?.cancel()
         val samples = MedicineStripParser.sampleStrips
         val chosen = samples[index.coerceIn(0, samples.lastIndex)]
         _state.update {
             it.copy(
                 ocrResult = chosen,
                 ocrPreviewBitmap = null,
+                isScanningOcr = false,
+                ocrErrorMessage = null,
                 ocrStatusMessage = "Loaded sample strip: ${chosen.medicineName}"
             )
         }
@@ -99,6 +114,8 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
         _state.update {
             it.copy(
                 ocrResult = parsed,
+                isScanningOcr = false,
+                ocrErrorMessage = null,
                 ocrStatusMessage = "Parsed ${parsed.medicineName} (${parsed.strength})"
             )
         }
@@ -106,57 +123,188 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
 
     fun handleCapturedBitmap(bitmap: Bitmap?) {
         if (bitmap == null) {
-            val fallback = MedicineStripParser.sampleStrips.first()
             _state.update {
                 it.copy(
-                    ocrResult = fallback,
-                    ocrStatusMessage = "No camera image captured — showing sample strip output."
+                    isScanningOcr = false,
+                    ocrStatusMessage = "No camera image captured."
                 )
             }
             return
         }
-        val scaled = scalePreview(bitmap)
-        val fallback = MedicineStripParser.sampleStrips.first().copy(
-            sourceLabel = "Camera Strip Capture"
-        )
-        _state.update {
-            it.copy(
-                ocrPreviewBitmap = scaled,
-                ocrResult = fallback,
-                ocrStatusMessage = "Strip photo captured. Edit or parse label text below to verify details."
-            )
-        }
+        runStripVisionScan(bitmap)
     }
 
     fun handlePickedImage(uri: Uri?) {
         if (uri == null) {
             _state.update {
-                it.copy(ocrStatusMessage = "No photo selected — sample strip remains active.")
+                it.copy(ocrStatusMessage = "No photo selected.")
             }
             return
         }
         val app = getApplication<Application>()
-        viewModelScope.launch {
-            val decoded = withContext(Dispatchers.IO) {
-                runCatching {
-                    app.contentResolver.openInputStream(uri)?.use { stream ->
-                        BitmapFactory.decodeStream(stream)?.let(::scalePreview)
-                    }
-                }.getOrNull()
+        ocrJob?.cancel()
+        ocrJob = viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    isScanningOcr = true,
+                    ocrErrorMessage = null,
+                    ocrStatusMessage = "Loading strip image…"
+                )
             }
-            _state.update { current ->
-                current.copy(
-                    ocrPreviewBitmap = decoded,
-                    ocrResult = current.ocrResult.copy(sourceLabel = "Gallery Strip Image"),
-                    ocrStatusMessage = if (decoded != null) {
-                        "Strip image attached — edit/parse label text below or choose a sample preset."
-                    } else {
-                        "Unable to preview selected image — edit/parse label text below."
-                    }
+            val decoded = withContext(Dispatchers.IO) { decodeBitmapForVision(app, uri) }
+            if (decoded == null) {
+                _state.update {
+                    it.copy(
+                        isScanningOcr = false,
+                        ocrErrorMessage = "Could not open the selected image.",
+                        ocrStatusMessage = "Unable to decode photo — try another image or paste text below."
+                    )
+                }
+                return@launch
+            }
+            scanStripBitmapInternal(decoded)
+        }
+    }
+
+    private fun runStripVisionScan(bitmap: Bitmap) {
+        ocrJob?.cancel()
+        ocrJob = viewModelScope.launch {
+            scanStripBitmapInternal(bitmap)
+        }
+    }
+
+    private suspend fun scanStripBitmapInternal(bitmap: Bitmap) {
+        val app = getApplication<Application>()
+        val preview = scalePreview(bitmap)
+        _state.update {
+            it.copy(
+                ocrPreviewBitmap = preview,
+                isScanningOcr = true,
+                ocrErrorMessage = null,
+                ocrStatusMessage = "Reading medicine strip with Gemini Vision…"
+            )
+        }
+        ensureAppCheckConfigured(app)
+        try {
+            val scanned = visionScanner.scanMedicineStrip(bitmap)
+            _state.update {
+                it.copy(
+                    ocrResult = scanned,
+                    isScanningOcr = false,
+                    ocrErrorMessage = null,
+                    ocrStatusMessage = "Scanned ${scanned.medicineName} (${scanned.strength})"
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _state.update {
+                it.copy(
+                    isScanningOcr = false,
+                    ocrErrorMessage = friendlyVisionError(e),
+                    ocrStatusMessage = "Automatic scan failed — inspect or paste strip text below."
                 )
             }
         }
     }
+
+    fun scanBillReceipt(bitmap: Bitmap?) {
+        if (bitmap == null) {
+            _state.update {
+                it.copy(
+                    isScanningBill = false,
+                    billScanError = "No receipt photo captured."
+                )
+            }
+            return
+        }
+        billScanJob?.cancel()
+        billScanJob = viewModelScope.launch {
+            scanBillBitmapInternal(bitmap)
+        }
+    }
+
+    fun scanBillReceiptUri(uri: Uri?) {
+        if (uri == null) return
+        val app = getApplication<Application>()
+        billScanJob?.cancel()
+        billScanJob = viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    isScanningBill = true,
+                    billScanError = null
+                )
+            }
+            val decoded = withContext(Dispatchers.IO) { decodeBitmapForVision(app, uri) }
+            if (decoded == null) {
+                _state.update {
+                    it.copy(
+                        isScanningBill = false,
+                        billScanError = "Could not open the selected receipt photo."
+                    )
+                }
+                return@launch
+            }
+            scanBillBitmapInternal(decoded)
+        }
+    }
+
+    private suspend fun scanBillBitmapInternal(bitmap: Bitmap) {
+        val app = getApplication<Application>()
+        val preview = scalePreview(bitmap)
+        _state.update {
+            it.copy(
+                billScanPreview = preview,
+                isScanningBill = true,
+                billScanError = null
+            )
+        }
+        ensureAppCheckConfigured(app)
+        try {
+            val draft = visionScanner.scanMedicalReceipt(bitmap)
+            _state.update {
+                it.copy(
+                    isScanningBill = false,
+                    billScanDraft = draft,
+                    billScanError = null
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _state.update {
+                it.copy(
+                    isScanningBill = false,
+                    billScanError = friendlyVisionError(e)
+                )
+            }
+        }
+    }
+
+    fun clearBillScanDraft() {
+        billScanJob?.cancel()
+        _state.update {
+            it.copy(
+                isScanningBill = false,
+                billScanDraft = null,
+                billScanError = null,
+                billScanPreview = null
+            )
+        }
+    }
+
+    private suspend fun decodeBitmapForVision(app: Application, uri: Uri): Bitmap? =
+        runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            app.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            var sampleSize = 1
+            val maxEdge = maxOf(bounds.outWidth, bounds.outHeight)
+            while (maxEdge / sampleSize > 1600) {
+                sampleSize *= 2
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            app.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+        }.getOrNull()
 
     private fun scalePreview(src: Bitmap): Bitmap {
         val maxDim = 480
@@ -165,6 +313,17 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
         val w = (src.width * ratio).toInt().coerceAtLeast(1)
         val h = (src.height * ratio).toInt().coerceAtLeast(1)
         return runCatching { Bitmap.createScaledBitmap(src, w, h, true) }.getOrDefault(src)
+    }
+
+    private fun friendlyVisionError(error: Exception): String {
+        val msg = error.message.orEmpty()
+        return when {
+            msg.contains("app check", ignoreCase = true) ->
+                "App Check attestation unavailable. Verify internet connection or edit manually."
+            msg.contains("network", ignoreCase = true) || msg.contains("timeout", ignoreCase = true) ->
+                "Network unavailable or timed out. Check connection or enter details manually."
+            else -> "Unable to extract details from image right now. You can edit the fields manually."
+        }
     }
 
     fun addBill(
@@ -184,6 +343,33 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
                         pharmacyName = pharmacyName.ifBlank { "Local Pharmacy" }.trim(),
                         amountInr = amountInr,
                         date = TimeUtil.todayStr(),
+                        category = category
+                    )
+                )
+            }
+            refresh()
+            syncManager()?.notifyLocalMutation(namespace = "bill", mutatedIds = listOf(id))
+        }
+    }
+
+    fun updateBill(
+        id: String,
+        title: String,
+        pharmacyName: String,
+        amountInr: Double,
+        category: String
+    ) {
+        if (title.isBlank() || amountInr <= 0.0) return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                val existingDate = repo.getBills().firstOrNull { it.id == id }?.date ?: TimeUtil.todayStr()
+                repo.updateBill(
+                    MedicineBill(
+                        id = id,
+                        title = title.trim(),
+                        pharmacyName = pharmacyName.ifBlank { "Local Pharmacy" }.trim(),
+                        amountInr = amountInr,
+                        date = existingDate,
                         category = category
                     )
                 )
@@ -225,6 +411,45 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
             com.healthindia360.app.reminder.MedicineReminders.scheduleDaily(app, reminder)
             refresh()
             syncManager()?.notifyLocalMutation(namespace = "reminder", mutatedIds = listOf(reminder.id))
+        }
+    }
+
+    fun addRemindersForTimes(
+        medicineName: String,
+        dosage: String,
+        times: List<String>,
+        scheduleNote: String
+    ) {
+        if (medicineName.isBlank()) return
+        val normalizedTimes = times
+            .map { it.trim() }
+            .filter { com.healthindia360.app.reminder.MedicineReminders.parseMinuteOfDay(it) != null }
+            .distinct()
+            .ifEmpty { listOf("08:00") }
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val created = normalizedTimes.map { slotTime ->
+                MedicineReminder(
+                    id = "rem_${UUID.randomUUID().toString().take(8)}",
+                    medicineName = medicineName.trim(),
+                    dosage = dosage.ifBlank { "1 tablet" }.trim(),
+                    time = slotTime,
+                    scheduleNote = scheduleNote.ifBlank { "After food" }.trim(),
+                    enabled = true,
+                    takenToday = false
+                )
+            }
+            withContext(Dispatchers.IO) {
+                created.forEach { repo.addReminder(it) }
+            }
+            created.forEach {
+                com.healthindia360.app.reminder.MedicineReminders.scheduleDaily(app, it)
+            }
+            refresh()
+            syncManager()?.notifyLocalMutation(
+                namespace = "reminder",
+                mutatedIds = created.map { it.id }
+            )
         }
     }
 
@@ -329,50 +554,77 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
 
     fun refreshNearbyLocation(permissionGranted: Boolean? = null) {
         val app = getApplication<Application>()
-        val hasCoarse = permissionGranted ?: (
-            ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_COARSE_LOCATION) ==
-                PackageManager.PERMISSION_GRANTED
-            )
-        if (!hasCoarse) {
+        val hasPermission = permissionGranted ?: NearbyPharmacyService.hasLocationPermission(app)
+        if (!hasPermission) {
+            pharmacyJob?.cancel()
             _state.update {
                 it.copy(
+                    isLoadingPharmacies = false,
+                    isLivePharmacyList = false,
                     pharmacies = MedicineStripParser.fallbackPharmacies,
-                    locationStatus = "Location not granted — showing sample directory"
+                    locationStatus = "Location permission not granted — showing offline fallback directory"
                 )
             }
             return
         }
 
-        val loc = readLastLocationSafely(app)
-        if (loc == null) {
+        pharmacyJob?.cancel()
+        pharmacyJob = viewModelScope.launch {
             _state.update {
                 it.copy(
-                    pharmacies = MedicineStripParser.fallbackPharmacies,
-                    locationStatus = "GPS fix unavailable — showing sample directory"
+                    isLoadingPharmacies = true,
+                    locationStatus = "Finding your location…"
                 )
             }
-        } else {
+            val loc = withContext(Dispatchers.IO) {
+                NearbyPharmacyService.resolveCurrentLocation(app)
+            }
+            if (loc == null) {
+                _state.update {
+                    it.copy(
+                        isLoadingPharmacies = false,
+                        isLivePharmacyList = false,
+                        pharmacies = MedicineStripParser.fallbackPharmacies,
+                        locationStatus = "Location fix unavailable — enable GPS/Location or tap Open Maps"
+                    )
+                }
+                return@launch
+            }
+
             val coords = String.format(Locale.US, "%.3f, %.3f", loc.latitude, loc.longitude)
+            val locality = NearbyPharmacyService.reverseGeocodeLocality(app, loc.latitude, loc.longitude)
+            val areaLabel = locality ?: coords
             _state.update {
-                it.copy(
-                    pharmacies = MedicineStripParser.fallbackPharmacies,
-                    locationStatus = "Nearby results around ($coords)"
-                )
+                it.copy(locationStatus = "Searching OpenStreetMap pharmacies near $areaLabel…")
+            }
+
+            try {
+                val liveList = NearbyPharmacyService.fetchOverpassPharmacies(loc.latitude, loc.longitude)
+                _state.update {
+                    it.copy(
+                        isLoadingPharmacies = false,
+                        isLivePharmacyList = true,
+                        pharmacies = liveList,
+                        locationStatus = if (liveList.isNotEmpty()) {
+                            "Live · ${liveList.size} pharmacies near $areaLabel"
+                        } else {
+                            "No pharmacies mapped within 5 km of $areaLabel — tap Open Maps"
+                        }
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _state.update {
+                    it.copy(
+                        isLoadingPharmacies = false,
+                        isLivePharmacyList = false,
+                        pharmacies = MedicineStripParser.fallbackPharmacies,
+                        locationStatus = "Network offline near $areaLabel — showing fallback directory"
+                    )
+                }
             }
         }
-    }
-
-    @SuppressLint("MissingPermission")
-    private fun readLastLocationSafely(context: Context): Location? {
-        return runCatching {
-            val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
-            val providers = listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)
-            providers.firstNotNullOfOrNull { provider ->
-                runCatching {
-                    if (lm.isProviderEnabled(provider)) lm.getLastKnownLocation(provider) else null
-                }.getOrNull()
-            }
-        }.getOrNull()
     }
 
     fun exportLocalBackupJson(): String {

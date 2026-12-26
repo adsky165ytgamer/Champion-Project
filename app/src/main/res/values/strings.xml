@@ -1,4 +1,11 @@
 <resources>
     <string name="app_name">HealthIndia360</string>
     <string name="google_web_client_id" translatable="false">277335726697-ou1rep5c734ofgg2m3g659pc02fn1mt8.apps.googleusercontent.com</string>
+    <string name="supercore_web_client_id" translatable="false">125767896320-ea0bllpar10fbk5akuk2fk0jf2d59k51.apps.googleusercontent.com</string>
+    <string name="readiness_score_out_of_100">%1$s/%2$s</string>
+    <string name="readiness_score_today">%1$s/%2$s today</string>
+    <string name="readiness_daily_score_label">Daily Readiness · %1$s/%2$s</string>
+    <string name="sections_sheet_title">Sections</string>
+    <string name="sections_all_content_description">All sections</string>
+    <string name="insights_readiness_table_button">Readiness table</string>
 </resources>

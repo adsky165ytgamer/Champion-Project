@@ -1,4 +1,4 @@
-package com.healthindia360.app.ui.workspaces
+package com.healthindia360.app.ui.sections
 
 import android.Manifest
 import android.os.Build
@@ -12,45 +12,32 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroupDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -62,12 +49,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.healthindia360.app.R
 import com.healthindia360.app.data.MedicineReminder
@@ -76,7 +65,9 @@ import com.healthindia360.app.ui.MedicineUiState
 import com.healthindia360.app.ui.MedicineViewModel
 import com.healthindia360.app.ui.components.ActionPill
 import com.healthindia360.app.ui.components.ScreenAuraHeader
+import com.healthindia360.app.ui.theme.HealthHaptics
 import com.healthindia360.app.ui.theme.HealthSpacing
+import com.healthindia360.app.ui.theme.LocalHapticsEnabled
 import com.healthindia360.app.ui.theme.TabularMonoStyle
 import com.healthindia360.app.ui.theme.expressivePress
 import com.healthindia360.app.ui.theme.semanticColors
@@ -95,21 +86,22 @@ private enum class ReminderSort(val label: String) {
 }
 
 /**
- * Authoritative clinical Medications Workspace with full audit parity:
+ * Authoritative clinical Medications Section with full audit parity:
  * - `All / Due / Taken / Paused` filter chips + `Sort: Time / Name` toggle
  * - Dedicated **Paused** section so disabled reminders never vanish
- * - Expandable **Show all** toggles (zero silent `.take(5)` hiding)
- * - Inline `Taken` / `+15m` / `Undo` actions backed by `MedicineReminders` daily alarms
+ * - Expandable **Show all** toggles
+ * - Inline `Taken` / `+15m` / `Undo` actions backed by `MedicineReminders`
  * - Runtime `POST_NOTIFICATIONS` request on Android 13+ when adding/enabling reminders
  * - Extracted [StripScannerSheet] with full OCR metadata & raw text inspector
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun MedicationsWorkspace(
+fun MedicationsSection(
     vm: MedicineViewModel,
     state: MedicineUiState,
     @Suppress("UNUSED_PARAMETER") animationBudget: AnimationBudget,
-    onJumpToBills: () -> Unit
+    onJumpToBills: () -> Unit,
+    bottomContentPadding: Dp = HealthSpacing.Xxl
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
@@ -122,9 +114,10 @@ fun MedicationsWorkspace(
     var showEditorSheet by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     var draftName by rememberSaveable { mutableStateOf("") }
-    var draftDosage by rememberSaveable { mutableStateOf("") }
-    var draftTime by rememberSaveable { mutableStateOf("08:30") }
+    var draftDosage by rememberSaveable { mutableStateOf("1 tablet") }
+    var draftTime by rememberSaveable { mutableStateOf("08:00") }
     var draftNote by rememberSaveable { mutableStateOf("After food") }
+    var draftInitialSlot by remember { mutableStateOf<DoseSlot?>(null) }
 
     var showAllDue by rememberSaveable { mutableStateOf(true) }
     var showAllTaken by rememberSaveable { mutableStateOf(true) }
@@ -134,6 +127,7 @@ fun MedicationsWorkspace(
     val notifLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
+        com.healthindia360.app.supercore.SuperCoreNotifyClient.syncPermissionSnapshot(context)
         notificationBanner = if (granted) {
             null
         } else {
@@ -160,12 +154,18 @@ fun MedicationsWorkspace(
     val enabledCount = dueList.size + takenList.size
     val adherenceRatio = if (enabledCount > 0) takenList.size.toFloat() / enabledCount.toFloat() else 0f
 
-    fun openAddEditor(name: String = "", dosage: String = "1 tablet", note: String = "After food") {
+    fun openAddEditor(
+        name: String = "",
+        dosage: String = "1 tablet",
+        note: String = "After food",
+        slot: DoseSlot? = null
+    ) {
         editingId = null
         draftName = name
         draftDosage = dosage
-        draftTime = "08:30"
+        draftTime = slot?.defaultTime24h ?: "08:00"
         draftNote = note
+        draftInitialSlot = slot
         showEditorSheet = true
     }
 
@@ -175,6 +175,7 @@ fun MedicationsWorkspace(
         draftDosage = rem.dosage
         draftTime = rem.time
         draftNote = rem.scheduleNote
+        draftInitialSlot = DoseSlot.fromTime24h(rem.time)
         showEditorSheet = true
     }
 
@@ -192,7 +193,7 @@ fun MedicationsWorkspace(
                 start = HealthSpacing.Lg,
                 end = HealthSpacing.Lg,
                 top = HealthSpacing.Md,
-                bottom = HealthSpacing.Xxl
+                bottom = maxOf(HealthSpacing.Xxl, bottomContentPadding + 16.dp)
             ),
             verticalArrangement = Arrangement.spacedBy(HealthSpacing.Md)
         ) {
@@ -394,7 +395,7 @@ fun MedicationsWorkspace(
                 }
             }
 
-            // Paused section (disabled reminders always stay visible!)
+            // Paused section
             if ((filter == ReminderFilter.ALL && pausedList.isNotEmpty()) || filter == ReminderFilter.PAUSED) {
                 item {
                     ReminderSectionCard(
@@ -416,6 +417,16 @@ fun MedicationsWorkspace(
                     )
                 }
             }
+
+            // Daily Schedule Table for quick slot configuration
+            item {
+                DailyScheduleTableCard(
+                    reminders = state.reminders,
+                    onAddForSlot = { slot -> openAddEditor(slot = slot) },
+                    onEditReminder = ::openEditEditor,
+                    onConfigureClick = { openAddEditor() }
+                )
+            }
         }
     }
 
@@ -432,25 +443,24 @@ fun MedicationsWorkspace(
     }
 
     if (showEditorSheet) {
-        ReminderEditorSheet(
+        ReminderConfigurationSheet(
             isEditing = editingId != null,
-            medicineName = draftName,
-            dosage = draftDosage,
-            time = draftTime,
-            scheduleNote = draftNote,
-            onNameChange = { draftName = it },
-            onDosageChange = { draftDosage = it },
-            onTimeChange = { draftTime = it },
-            onNoteChange = { draftNote = it },
-            onSave = {
+            initialName = draftName,
+            initialDosage = draftDosage,
+            initialTime24h = draftTime,
+            initialNote = draftNote,
+            initialSlot = draftInitialSlot,
+            onCreateMultiple = { name, dosage, times24h, note ->
+                vm.addRemindersForTimes(name, dosage, times24h, note)
+                showEditorSheet = false
                 requestNotificationIfNeeded()
-                val existingId = editingId
-                if (existingId != null) {
-                    vm.updateReminder(existingId, draftName, draftDosage, draftTime, draftNote)
-                } else {
-                    vm.addReminder(draftName, draftDosage, draftTime, draftNote)
+            },
+            onUpdateSingle = { name, dosage, time24h, note ->
+                editingId?.let { id ->
+                    vm.updateReminder(id, name, dosage, time24h, note)
                 }
                 showEditorSheet = false
+                requestNotificationIfNeeded()
             },
             onDelete = editingId?.let { id ->
                 {
@@ -565,6 +575,8 @@ private fun ReminderRow(
 ) {
     val colors = MaterialTheme.colorScheme
     val semantics = MaterialTheme.semanticColors
+    val view = LocalView.current
+    val hapticsEnabled = LocalHapticsEnabled.current
     val isSnoozed = reminder.enabled && !reminder.takenToday && reminder.snoozedUntilMillis > nowMs
     val snoozeMins = ((reminder.snoozedUntilMillis - nowMs) / 60_000L).coerceAtLeast(1L)
 
@@ -585,9 +597,9 @@ private fun ReminderRow(
                 contentDescription = reminder.medicineName,
                 tint = when {
                     !reminder.enabled -> colors.onSurfaceVariant
-                    reminder.takenToday -> semantics.positive
-                    isSnoozed -> semantics.caution
-                    else -> colors.primary
+                    reminder.takenToday -> semantics.onPositiveContainer
+                    isSnoozed -> semantics.onCautionContainer
+                    else -> colors.onPrimaryContainer
                 },
                 container = when {
                     !reminder.enabled -> colors.surfaceContainerHigh
@@ -608,7 +620,7 @@ private fun ReminderRow(
                 )
                 Text(
                     text = buildString {
-                        append(reminder.time)
+                        append(MedicineReminders.formatTime12h(reminder.time))
                         append(" · ")
                         append(reminder.dosage)
                         if (isSnoozed) append(" · Snoozed ${snoozeMins}m")
@@ -621,7 +633,10 @@ private fun ReminderRow(
             }
             Switch(
                 checked = reminder.enabled,
-                onCheckedChange = { onToggleEnabled() },
+                onCheckedChange = { checked ->
+                    HealthHaptics.toggle(view, hapticsEnabled, checked)
+                    onToggleEnabled()
+                },
                 modifier = Modifier.testTag("reminder_switch_${reminder.id}")
             )
         }
@@ -637,7 +652,10 @@ private fun ReminderRow(
                         accent = colors.onSurfaceVariant,
                         container = colors.surfaceContainerHigh,
                         outlined = true,
-                        onClick = onToggleTaken,
+                        onClick = {
+                            HealthHaptics.selectionTick(view, hapticsEnabled)
+                            onToggleTaken()
+                        },
                         modifier = Modifier.weight(1f)
                     )
                 } else {
@@ -646,7 +664,10 @@ private fun ReminderRow(
                         accent = semantics.onPositiveContainer,
                         container = semantics.positiveContainer,
                         iconVector = Icons.Filled.Check,
-                        onClick = onToggleTaken,
+                        onClick = {
+                            HealthHaptics.confirm(view, hapticsEnabled)
+                            onToggleTaken()
+                        },
                         modifier = Modifier.weight(1f)
                     )
                     ActionPill(
@@ -659,112 +680,6 @@ private fun ReminderRow(
                     )
                 }
             }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun ReminderEditorSheet(
-    isEditing: Boolean,
-    medicineName: String,
-    dosage: String,
-    time: String,
-    scheduleNote: String,
-    onNameChange: (String) -> Unit,
-    onDosageChange: (String) -> Unit,
-    onTimeChange: (String) -> Unit,
-    onNoteChange: (String) -> Unit,
-    onSave: () -> Unit,
-    onDelete: (() -> Unit)?,
-    onDismiss: () -> Unit
-) {
-    val colors = MaterialTheme.colorScheme
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = colors.surfaceContainerLow,
-        contentColor = colors.onSurface,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = HealthSpacing.Lg)
-                .padding(bottom = HealthSpacing.Xxl)
-                .testTag("reminder_editor_sheet"),
-            verticalArrangement = Arrangement.spacedBy(HealthSpacing.Md)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = if (isEditing) "Edit reminder" else "New reminder",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = colors.onSurface
-                )
-                if (onDelete != null) {
-                    IconButton(onClick = onDelete) {
-                        Icon(
-                            imageVector = Icons.Filled.Delete,
-                            contentDescription = "Delete reminder",
-                            tint = colors.error
-                        )
-                    }
-                }
-            }
-
-            OutlinedTextField(
-                value = medicineName,
-                onValueChange = onNameChange,
-                label = { Text("Medicine name") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
-            ) {
-                OutlinedTextField(
-                    value = dosage,
-                    onValueChange = onDosageChange,
-                    label = { Text("Dosage") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = time,
-                    onValueChange = onTimeChange,
-                    label = { Text("Time (HH:mm)") },
-                    singleLine = true,
-                    textStyle = TabularMonoStyle.copy(color = colors.onSurface),
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            OutlinedTextField(
-                value = scheduleNote,
-                onValueChange = onNoteChange,
-                label = { Text("Schedule note") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Button(
-                onClick = onSave,
-                enabled = medicineName.isNotBlank(),
-                shapes = ButtonDefaults.shapes(),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = HealthSpacing.TouchTarget)
-                    .testTag("reminder_save_button")
-            ) {
-                Text(if (isEditing) "Save changes" else "Create daily reminder")
-            }
-            Spacer(modifier = Modifier.height(HealthSpacing.Xs))
         }
     }
 }

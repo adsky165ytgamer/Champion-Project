@@ -39,6 +39,13 @@ class MedicineRepository(context: Context) {
         saveBills(list)
     }
 
+    fun updateBill(bill: MedicineBill) {
+        val updated = getBills().map { existing ->
+            if (existing.id == bill.id) bill else existing
+        }
+        saveBills(updated)
+    }
+
     fun removeBill(id: String) {
         saveBills(getBills().filterNot { it.id == id })
     }

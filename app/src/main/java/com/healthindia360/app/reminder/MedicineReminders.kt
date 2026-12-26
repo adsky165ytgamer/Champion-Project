@@ -1,32 +1,26 @@
 package com.healthindia360.app.reminder
 
-import android.Manifest
-import android.annotation.SuppressLint
 import android.app.AlarmManager
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
-import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
-import androidx.core.content.ContextCompat
-import com.healthindia360.app.MainActivity
-import com.healthindia360.app.R
 import com.healthindia360.app.data.MedicineReminder
 import com.healthindia360.app.data.MedicineRepository
+import com.healthindia360.app.supercore.SuperCoreNotifyClient
+import com.projectdown.stack.core.AndroidInexactAlarmScheduler
+import com.projectdown.stack.core.DownAlarmSpec
+import com.projectdown.stack.core.PermissionBridge
 import java.util.Calendar
+import java.util.Locale
 
 /**
  * Actionable daily medication reminders wired directly to the local
- * [MedicineRepository]. Uses battery-friendly inexact repeating alarms
- * (zero exact-alarm permission required) and re-arms enabled reminders on boot.
+ * [MedicineRepository]. Uses `:down-stack-core`'s [AndroidInexactAlarmScheduler]
+ * (zero exact-alarm permission required), re-arms enabled reminders on boot,
+ * and routes notification delivery/cancellation exclusively through [SuperCoreNotifyClient].
  */
 object MedicineReminders {
-    const val CHANNEL_ID = "medicine_reminders"
     const val ACTION_SHOW_REMINDER = "com.healthindia360.app.action.MED_SHOW"
     const val ACTION_MARK_TAKEN = "com.healthindia360.app.action.MED_MARK_TAKEN"
     const val ACTION_SNOOZE_15M = "com.healthindia360.app.action.MED_SNOOZE_15M"
@@ -35,25 +29,13 @@ object MedicineReminders {
     private const val SNOOZE_MINUTES = 15
 
     fun canPost(context: Context): Boolean =
-        com.projectdown.stack.core.PermissionBridge(context.applicationContext).canPostNotifications()
-
-    fun ensureChannel(context: Context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        if (manager.getNotificationChannel(CHANNEL_ID) != null) return
-        manager.createNotificationChannel(
-            NotificationChannel(
-                CHANNEL_ID,
-                "Medication reminders",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "Daily dose reminders with Mark Taken and Snooze 15m actions"
-            }
-        )
-    }
+        PermissionBridge(context.applicationContext).canPostNotifications()
 
     fun notificationId(reminderId: String): Int =
         8200 + (reminderId.hashCode() and 0x0FFF)
+
+    fun reminderNotificationTag(reminderId: String): String =
+        "med_dose_$reminderId"
 
     private fun dailyRequestCode(reminderId: String): Int =
         12200 + (reminderId.hashCode() and 0x0FFF)
@@ -75,6 +57,19 @@ object MedicineReminders {
         val minute = parts[1].toIntOrNull() ?: return null
         if (hour !in 0..23 || minute !in 0..59) return null
         return hour * 60 + minute
+    }
+
+    /** Formats a 24h HH:mm string into human-friendly 12-hour AM/PM text (e.g. 08:30 -> 8:30 AM). */
+    fun formatTime12h(time: String): String {
+        val mins = parseMinuteOfDay(time) ?: return time
+        val hour24 = mins / 60
+        val minute = mins % 60
+        val suffix = if (hour24 < 12) "AM" else "PM"
+        val hour12 = when (val h = hour24 % 12) {
+            0 -> 12
+            else -> h
+        }
+        return String.format(Locale.US, "%d:%02d %s", hour12, minute, suffix)
     }
 
     fun nextOccurrenceMillis(time: String, nowMillis: Long = System.currentTimeMillis()): Long {
@@ -99,10 +94,9 @@ object MedicineReminders {
             cancel(app, reminder.id)
             return
         }
-        ensureChannel(app)
-        val scheduler = com.projectdown.stack.core.AndroidInexactAlarmScheduler(app)
+        val scheduler = AndroidInexactAlarmScheduler(app)
         scheduler.schedule(
-            spec = com.projectdown.stack.core.DownAlarmSpec(
+            spec = DownAlarmSpec(
                 requestCode = dailyRequestCode(reminder.id),
                 triggerAtMillis = nextOccurrenceMillis(reminder.time),
                 intervalMillis = AlarmManager.INTERVAL_DAY,
@@ -116,7 +110,7 @@ object MedicineReminders {
     /** Cancels both daily and snooze alarms plus any active notification for [reminderId]. */
     fun cancel(context: Context, reminderId: String) {
         val app = context.applicationContext
-        val scheduler = com.projectdown.stack.core.AndroidInexactAlarmScheduler(app)
+        val scheduler = AndroidInexactAlarmScheduler(app)
         val intent = alarmIntent(app, reminderId)
         scheduler.cancel(dailyRequestCode(reminderId), intent)
         scheduler.cancel(snoozeRequestCode(reminderId), intent)
@@ -139,9 +133,9 @@ object MedicineReminders {
 
     fun scheduleSnooze(context: Context, reminder: MedicineReminder, delayMinutes: Int = SNOOZE_MINUTES) {
         val app = context.applicationContext
-        val scheduler = com.projectdown.stack.core.AndroidInexactAlarmScheduler(app)
+        val scheduler = AndroidInexactAlarmScheduler(app)
         scheduler.schedule(
-            spec = com.projectdown.stack.core.DownAlarmSpec(
+            spec = DownAlarmSpec(
                 requestCode = snoozeRequestCode(reminder.id),
                 triggerAtMillis = System.currentTimeMillis() + (delayMinutes * 60_000L),
                 intervalMillis = 0L,
@@ -153,64 +147,69 @@ object MedicineReminders {
     }
 
     fun cancelNotification(context: Context, reminderId: String) {
-        NotificationManagerCompat.from(context.applicationContext)
-            .cancel(notificationId(reminderId))
+        val app = context.applicationContext
+        SuperCoreNotifyClient.cancelByTag(app, reminderNotificationTag(reminderId))
+        SuperCoreNotifyClient.cancelLocalFallback(app, notificationId(reminderId))
     }
 
-    private fun showPendingIntent(context: Context, reminderId: String, requestCode: Int): PendingIntent =
-        PendingIntent.getBroadcast(
-            context,
-            requestCode,
-            Intent(context, MedicineReminderReceiver::class.java).apply {
-                action = ACTION_SHOW_REMINDER
-                putExtra(EXTRA_REMINDER_ID, reminderId)
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-    @SuppressLint("MissingPermission")
     fun postDoseNotification(context: Context, reminder: MedicineReminder) {
         if (!canPost(context)) return
-        ensureChannel(context)
-        val id = notificationId(reminder.id)
-
-        val openIntent = PendingIntent.getActivity(
-            context,
-            id,
-            Intent(context, MainActivity::class.java),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val app = context.applicationContext
+        val baseRoute = "${app.packageName}://open/reminders/${reminder.id}"
+        val tag = reminderNotificationTag(reminder.id)
+        val displayTime = formatTime12h(reminder.time)
+        val relayed = SuperCoreNotifyClient.post(
+            context = app,
+            title = "${reminder.medicineName} · $displayTime",
+            body = reminder.dosage,
+            channelSlug = SuperCoreNotifyClient.SLUG_MED_REMINDERS,
+            shape = SuperCoreNotifyClient.Shape.EXPANDED_TEXT,
+            subtext = reminder.scheduleNote.takeIf { it.isNotBlank() },
+            routeUri = baseRoute,
+            tag = tag,
+            collapseKey = tag,
+            messageId = "${tag}_${System.currentTimeMillis()}",
+            groupKey = SuperCoreNotifyClient.SLUG_MED_REMINDERS,
+            priority = "high",
+            actions = listOf(
+                SuperCoreNotifyClient.ActionButton("Mark Taken", "$baseRoute/taken"),
+                SuperCoreNotifyClient.ActionButton("Snooze 15m", "$baseRoute/snooze")
+            )
         )
+        if (relayed) return
+
+        val id = notificationId(reminder.id)
         val markTakenIntent = PendingIntent.getBroadcast(
-            context,
+            app,
             id + 1,
-            Intent(context, MedicineReminderReceiver::class.java).apply {
+            Intent(app, MedicineReminderReceiver::class.java).apply {
                 action = ACTION_MARK_TAKEN
                 putExtra(EXTRA_REMINDER_ID, reminder.id)
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val snoozeIntent = PendingIntent.getBroadcast(
-            context,
+            app,
             id + 2,
-            Intent(context, MedicineReminderReceiver::class.java).apply {
+            Intent(app, MedicineReminderReceiver::class.java).apply {
                 action = ACTION_SNOOZE_15M
                 putExtra(EXTRA_REMINDER_ID, reminder.id)
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("${reminder.medicineName} · ${reminder.time}")
-            .setContentText(reminder.dosage)
-            .setContentIntent(openIntent)
-            .setAutoCancel(true)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .addAction(0, "Mark Taken", markTakenIntent)
-            .addAction(0, "Snooze 15m", snoozeIntent)
-            .build()
-
-        NotificationManagerCompat.from(context).notify(id, notification)
+        SuperCoreNotifyClient.postLocalFallback(
+            context = app,
+            notificationId = id,
+            title = "${reminder.medicineName} · $displayTime",
+            body = reminder.dosage,
+            routeUri = baseRoute,
+            highPriority = true,
+            actions = listOf(
+                SuperCoreNotifyClient.LocalFallbackAction("Mark Taken", markTakenIntent),
+                SuperCoreNotifyClient.LocalFallbackAction("Snooze 15m", snoozeIntent)
+            )
+        )
     }
 }
 

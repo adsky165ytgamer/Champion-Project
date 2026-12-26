@@ -17,6 +17,8 @@ import com.healthindia360.app.data.InsightRecommendation
 import com.healthindia360.app.data.InsightSource
 import com.healthindia360.app.data.InsightsReport
 import com.healthindia360.app.data.PillarScores
+import com.healthindia360.app.data.ReadinessPipeline
+import com.healthindia360.app.data.ReadinessResult
 import com.healthindia360.app.data.TimeUtil
 import com.healthindia360.app.data.WellnessPillar
 import com.projectdown.stack.adaptive.DeviceProfileEngine
@@ -48,61 +50,32 @@ import kotlin.math.max
  */
 object DeterministicInsightsEngine {
 
-    fun computePillarScores(snapshot: DailyWellnessSnapshot): PillarScores {
-        val waterGoal = max(0, snapshot.waterGoalMl)
-        val waterScore = if (waterGoal > 0) {
-            ((max(0, snapshot.waterTotalMl) * 100) / waterGoal).coerceIn(0, 100)
-        } else 0
-
-        val stepsGoal = max(0, snapshot.stepsGoal)
-        val stepsScore = if (stepsGoal > 0) {
-            ((max(0, snapshot.stepsTotal) * 100) / stepsGoal).coerceIn(0, 100)
-        } else 0
-
-        val exGoal = max(0, snapshot.exerciseGoalMinutes)
-        val exMin = max(0, snapshot.exerciseMinutes)
-        val exScore = if (exGoal > 0) {
-            val base = ((exMin * 100) / exGoal).coerceIn(0, 100)
-            val bonus = if (snapshot.routineCount > 0 && exMin > 0) 5 else 0
-            (base + bonus).coerceIn(0, 100)
-        } else 0
-
-        val sleepGoalMin = if (snapshot.sleepGoalHours > 0.0) {
-            (snapshot.sleepGoalHours * 60.0).toInt()
-        } else 0
-        val sleepMin = max(0, snapshot.sleepMinutes)
-        val sleepScore = if (sleepGoalMin > 0 && sleepMin > 0) {
-            ((sleepMin * 100) / sleepGoalMin).coerceIn(0, 100)
-        } else 0
-
-        return PillarScores(
-            water = waterScore,
-            steps = stepsScore,
-            exercise = exScore,
-            sleep = sleepScore
-        )
-    }
+    fun computePillarScores(snapshot: DailyWellnessSnapshot): PillarScores =
+        ReadinessPipeline.evaluateSnapshot(snapshot).pillarScores
 
     fun computeReadinessScore(scores: PillarScores): Int {
-        val total = scores.water + scores.steps + scores.exercise + scores.sleep
-        return ((total + 2) / 4).coerceIn(0, 100)
+        val avgRatio = (
+            scores.water.coerceIn(0, 100) +
+                scores.steps.coerceIn(0, 100) +
+                scores.exercise.coerceIn(0, 100) +
+                scores.sleep.coerceIn(0, 100)
+            ) / 400.0
+        return ReadinessPipeline.roundRatioToScore(avgRatio)
     }
 
-    fun compute(snapshot: DailyWellnessSnapshot): InsightsReport {
-        val scores = computePillarScores(snapshot)
-        val readiness = computeReadinessScore(scores)
-        val loggedPillars = listOf(scores.water, scores.steps, scores.exercise, scores.sleep).count { it > 0 }
-        val status = when {
-            loggedPillars == 0 -> "Fresh Start"
-            readiness >= 80 -> "Peak Balance"
-            readiness >= 50 -> "Steady Momentum"
-            else -> "Building Up"
-        }
+    fun compute(
+        snapshot: DailyWellnessSnapshot,
+        readinessResult: ReadinessResult = ReadinessPipeline.evaluateSnapshot(snapshot)
+    ): InsightsReport {
+        val scores = readinessResult.pillarScores
+        val readiness = readinessResult.score
+        val hasAnyActivity = readinessResult.loggedDayCount > 0
+        val status = readinessResult.statusLabel
         val recs = buildRecommendations(snapshot, scores)
         val headline = when {
-            loggedPillars == 0 -> "Log your first water, walk, workout, or sleep entry to unlock tailored guidance."
-            readiness >= 80 -> "Strong balance across your daily habits today."
-            recs.isNotEmpty() -> "Focus next on ${recs[0].pillar.key} to lift today's balance score."
+            !hasAnyActivity -> "Log your first water, walk, workout, or sleep entry to unlock tailored guidance."
+            readiness >= 80 -> "Strong balance across your 7-day habits."
+            recs.isNotEmpty() -> "Focus next on ${recs[0].pillar.key} to lift your balance score."
             else -> "Keep logging across all four pillars for daily insights."
         }
         return InsightsReport(
@@ -112,7 +85,9 @@ object DeterministicInsightsEngine {
             pillarScores = scores,
             recommendations = recs,
             source = InsightSource.LOCAL_ENGINE,
-            generatedAt = TimeUtil.nowTime()
+            generatedAt = TimeUtil.nowTime(),
+            windowDays = readinessResult.windowDays,
+            averageRatio = readinessResult.averageRatio
         )
     }
 
@@ -312,7 +287,10 @@ object InsightsBridge {
     private fun module() = Python.getInstance().getModule("insights")
     private fun jsonModule() = Python.getInstance().getModule("json")
 
-    fun snapshotToJson(snapshot: DailyWellnessSnapshot): String = JSONObject().apply {
+    fun snapshotToJson(
+        snapshot: DailyWellnessSnapshot,
+        readinessResult: ReadinessResult? = null
+    ): String = JSONObject().apply {
         put("dateKey", snapshot.dateKey)
         put("waterTotalMl", snapshot.waterTotalMl)
         put("waterGoalMl", snapshot.waterGoalMl)
@@ -329,24 +307,52 @@ object InsightsBridge {
         put("sleepSevenDayAvgHalfHours", snapshot.sleepSevenDayAvgHalfHours)
         put("sleepGoalHours", snapshot.sleepGoalHours)
         put("sleepConsistencyLabel", snapshot.sleepConsistencyLabel)
+        if (readinessResult != null) {
+            put("readinessWindowDays", readinessResult.windowDays)
+            put("readinessScoreOverride", readinessResult.score)
+            put("readinessAverageRatio", readinessResult.averageRatio)
+            put("sevenDayRatios", JSONArray().apply {
+                readinessResult.days.forEach { day ->
+                    put(JSONObject().apply {
+                        put("dateKey", day.dateKey)
+                        put("waterRatio", day.waterRatio)
+                        put("stepsRatio", day.stepsRatio)
+                        put("exerciseRatio", day.exerciseRatio)
+                        put("sleepRatio", day.sleepRatio)
+                    })
+                }
+            })
+        }
     }.toString()
 
     /**
      * Compute deterministic base report via Python (`insights.py` + `cache.py`) if already
-     * started, falling back immediately to [DeterministicInsightsEngine] otherwise.
+     * started, always anchoring scores to the unified Kotlin [ReadinessPipeline] output so
+     * every screen and payload reports the exact same 7-day readiness score.
      */
-    fun computeBaseReport(snapshot: DailyWellnessSnapshot): InsightsReport {
-        val rawJson = snapshotToJson(snapshot)
+    fun computeBaseReport(
+        snapshot: DailyWellnessSnapshot,
+        readinessResult: ReadinessResult = ReadinessPipeline.evaluateSnapshot(snapshot)
+    ): InsightsReport {
+        val rawJson = snapshotToJson(snapshot, readinessResult)
         if (PythonBridge.isAvailable()) {
             val pyJson = runCatching {
                 val res = module().callAttr("compute_daily_insights", rawJson)
                 jsonModule().callAttr("dumps", res).toString()
             }.getOrNull()
             if (pyJson != null) {
-                parseReportJson(pyJson)?.let { return it }
+                parseReportJson(pyJson)?.let { parsed ->
+                    return parsed.copy(
+                        readinessScore = readinessResult.score,
+                        statusLabel = readinessResult.statusLabel,
+                        pillarScores = readinessResult.pillarScores,
+                        windowDays = readinessResult.windowDays,
+                        averageRatio = readinessResult.averageRatio
+                    )
+                }
             }
         }
-        return DeterministicInsightsEngine.compute(snapshot)
+        return DeterministicInsightsEngine.compute(snapshot, readinessResult)
     }
 
     /**

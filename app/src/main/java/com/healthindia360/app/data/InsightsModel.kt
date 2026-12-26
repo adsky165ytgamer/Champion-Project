@@ -78,5 +78,7 @@ data class InsightsReport(
     val pillarScores: PillarScores = PillarScores(),
     val recommendations: List<InsightRecommendation> = emptyList(),
     val source: InsightSource = InsightSource.LOCAL_ENGINE,
-    val generatedAt: String = ""
+    val generatedAt: String = "",
+    val windowDays: Int = ReadinessPipeline.WINDOW_DAYS,
+    val averageRatio: Double = 0.0
 )
