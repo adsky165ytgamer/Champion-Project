@@ -54,7 +54,10 @@ import com.healthindia360.app.data.SleepMath
 import com.healthindia360.app.data.WellnessPillar
 import com.healthindia360.app.ui.theme.HeroShape
 import com.healthindia360.app.ui.theme.HeroShapeAlt
+import com.healthindia360.app.ui.theme.semanticColors
 import com.projectdown.stack.optimizer.AnimationBudget
+import com.projectdown.stack.ui.DownAuroraProgressBar
+import com.projectdown.stack.ui.auroraMeshBackground
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -65,24 +68,10 @@ fun HeroReadinessCard(
     isLargeFontScale: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val gradient = Brush.linearGradient(
-        listOf(
-            MaterialTheme.colorScheme.primaryContainer,
-            MaterialTheme.colorScheme.tertiaryContainer,
-            MaterialTheme.colorScheme.primaryContainer
-        )
-    )
-    val onHero = MaterialTheme.colorScheme.onPrimaryContainer
+    val colors = MaterialTheme.colorScheme
+    val semantics = MaterialTheme.semanticColors
+    val onHero = colors.onSurface
     val targetProgress = (report.readinessScore / 100f).coerceIn(0f, 1f)
-    val progress by animateFloatAsState(
-        targetValue = targetProgress,
-        animationSpec = when (animationBudget) {
-            AnimationBudget.NONE -> snap()
-            AnimationBudget.REDUCED -> spring(stiffness = 400f, dampingRatio = 0.9f)
-            AnimationBudget.FULL -> spring(stiffness = 180f, dampingRatio = 0.78f)
-        },
-        label = "readinessProgress"
-    )
 
     Card(
         colors = CardDefaults.cardColors(containerColor = Color.Transparent),
@@ -95,8 +84,15 @@ fun HeroReadinessCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(gradient, HeroShape)
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), HeroShape)
+                .auroraMeshBackground(
+                    accentA = colors.primary,
+                    accentB = colors.tertiary,
+                    accentC = semantics.info,
+                    shape = HeroShape,
+                    active = true,
+                    intensity = if (targetProgress > 0f) 0.90f else 0.55f,
+                    animationBudget = animationBudget
+                )
                 .padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 22.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -109,14 +105,14 @@ fun HeroReadinessCard(
                     Icon(
                         painterResource(R.drawable.ic_nav_insights),
                         contentDescription = null,
-                        tint = onHero,
+                        tint = colors.primary,
                         modifier = Modifier.size(22.dp)
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
                         "Daily Readiness",
                         style = MaterialTheme.typography.labelLarge,
-                        color = onHero,
+                        color = colors.onSurfaceVariant,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
@@ -138,14 +134,14 @@ fun HeroReadinessCard(
                     Text(
                         "/ ${ReadinessFormatter.formatScore(100)}",
                         style = MaterialTheme.typography.titleLarge,
-                        color = onHero.copy(alpha = 0.85f),
+                        color = colors.onSurfaceVariant,
                         maxLines = 1
                     )
                 }
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = onHero.copy(alpha = 0.14f),
-                    contentColor = onHero
+                    color = colors.primaryContainer,
+                    contentColor = colors.onPrimaryContainer
                 ) {
                     Text(
                         report.statusLabel,
@@ -161,20 +157,19 @@ fun HeroReadinessCard(
             Text(
                 report.headline,
                 style = MaterialTheme.typography.bodyLarge,
-                color = onHero,
+                color = colors.onSurface,
                 maxLines = if (isLargeFontScale) 4 else 2,
                 overflow = TextOverflow.Ellipsis
             )
 
-            LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(10.dp)
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(onHero.copy(alpha = 0.18f)),
-                color = onHero,
-                trackColor = Color.Transparent
+            DownAuroraProgressBar(
+                progress = targetProgress,
+                accentA = colors.primary,
+                accentB = colors.tertiary,
+                accentC = semantics.info,
+                height = 10.dp,
+                animationBudget = animationBudget,
+                modifier = Modifier.fillMaxWidth()
             )
 
             // 4-pillar summary row (wraps cleanly into 2x2 under large font scale)

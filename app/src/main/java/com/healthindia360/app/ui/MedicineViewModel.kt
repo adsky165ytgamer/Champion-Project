@@ -18,6 +18,16 @@ import com.healthindia360.app.data.NearbyPharmacyService
 import com.healthindia360.app.data.OcrStripResult
 import com.healthindia360.app.data.ScannedBillDraft
 import com.healthindia360.app.data.TimeUtil
+import com.healthindia360.app.supercore.BrokerGeocodeResponse
+import com.healthindia360.app.supercore.BrokerLocationFix
+import com.healthindia360.app.supercore.BrokerNearbyPlacesResponse
+import com.healthindia360.app.supercore.BrokerResult
+import com.healthindia360.app.supercore.BrokerUiState
+import com.healthindia360.app.supercore.LocationPermissionState
+import com.healthindia360.app.supercore.SuperCoreBrokerClient
+import com.healthindia360.app.supercore.SuperCoreBrokerErrorCode
+import com.healthindia360.app.supercore.SuperCoreErrorAction
+import com.healthindia360.app.supercore.toUiState
 import com.healthindia360.app.sync.HealthSyncManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -46,8 +56,13 @@ data class MedicineUiState(
     val reminders: List<MedicineReminder> = emptyList(),
     val activeReminderCount: Int = 0,
     val takenTodayCount: Int = 0,
-    val pharmacies: List<NearbyPharmacy> = MedicineStripParser.fallbackPharmacies,
-    val locationStatus: String = "Tap Use location for live nearby pharmacies",
+    val pharmacies: List<NearbyPharmacy> = emptyList(),
+    val nearbyPlacesState: BrokerUiState<BrokerNearbyPlacesResponse> = BrokerUiState.Loading,
+    val geocodeState: BrokerUiState<BrokerGeocodeResponse>? = null,
+    val currentLocationFix: BrokerLocationFix? = null,
+    val selectedPlaceCategory: String = "pharmacy",
+    val addressLookupQuery: String = "",
+    val locationStatus: String = "Checking SuperCore location…",
     val isLoadingPharmacies: Boolean = false,
     val isLivePharmacyList: Boolean = false,
     val pharmacyQuery: String = "",
@@ -62,6 +77,7 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
 
     private val repo = MedicineRepository(app)
     private val visionScanner by lazy { MedicineVisionScanner() }
+    internal var brokerClient: SuperCoreBrokerClient = SuperCoreBrokerClient.default
 
     private val _state = MutableStateFlow(MedicineUiState())
     val state: StateFlow<MedicineUiState> = _state.asStateFlow()
@@ -69,6 +85,7 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
     private var ocrJob: Job? = null
     private var billScanJob: Job? = null
     private var pharmacyJob: Job? = null
+    private var geocodeJob: Job? = null
 
     private fun syncManager(): HealthSyncManager? =
         (getApplication<Application>() as? HealthIndia360App)?.syncManager
@@ -548,84 +565,298 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(pharmacyQuery = query) }
     }
 
+    fun updateAddressLookupQuery(query: String) {
+        _state.update { it.copy(addressLookupQuery = query) }
+    }
+
     fun toggleOnly24Hours() {
         _state.update { it.copy(only24Hours = !it.only24Hours) }
     }
 
-    fun refreshNearbyLocation(permissionGranted: Boolean? = null) {
-        val app = getApplication<Application>()
-        val hasPermission = permissionGranted ?: NearbyPharmacyService.hasLocationPermission(app)
-        if (!hasPermission) {
-            pharmacyJob?.cancel()
-            _state.update {
-                it.copy(
-                    isLoadingPharmacies = false,
-                    isLivePharmacyList = false,
-                    pharmacies = MedicineStripParser.fallbackPharmacies,
-                    locationStatus = "Location permission not granted — showing offline fallback directory"
-                )
-            }
+    fun selectPlaceCategory(category: String) {
+        val normalized = category.trim().lowercase(Locale.US)
+            .takeIf { it in SuperCoreBrokerClient.ALLOWED_PLACE_CATEGORIES } ?: "pharmacy"
+        if (_state.value.selectedPlaceCategory == normalized && _state.value.isLivePharmacyList) {
             return
         }
+        _state.update { it.copy(selectedPlaceCategory = normalized) }
+        val existingFix = _state.value.currentLocationFix
+        if (existingFix != null) {
+            refreshNearbyAroundCoordinates(
+                latitude = existingFix.latitude,
+                longitude = existingFix.longitude,
+                areaLabel = areaLabelFromState(existingFix)
+            )
+        } else {
+            refreshNearbyPlaces(useLastLocation = false)
+        }
+    }
 
+    fun refreshNearbyLocation(@Suppress("UNUSED_PARAMETER") permissionGranted: Boolean? = null) {
+        refreshNearbyPlaces(useLastLocation = false)
+    }
+
+    fun refreshNearbyPlaces(useLastLocation: Boolean = false) {
+        val app = getApplication<Application>()
+        val category = _state.value.selectedPlaceCategory
         pharmacyJob?.cancel()
         pharmacyJob = viewModelScope.launch {
             _state.update {
                 it.copy(
                     isLoadingPharmacies = true,
-                    locationStatus = "Finding your location…"
+                    nearbyPlacesState = BrokerUiState.Loading,
+                    locationStatus = if (useLastLocation) {
+                        "Checking last known SuperCore location…"
+                    } else {
+                        "Requesting live location via SuperCore…"
+                    }
                 )
             }
-            val loc = withContext(Dispatchers.IO) {
-                NearbyPharmacyService.resolveCurrentLocation(app)
-            }
-            if (loc == null) {
-                _state.update {
-                    it.copy(
-                        isLoadingPharmacies = false,
-                        isLivePharmacyList = false,
-                        pharmacies = MedicineStripParser.fallbackPharmacies,
-                        locationStatus = "Location fix unavailable — enable GPS/Location or tap Open Maps"
-                    )
+
+            when (val statusResult = brokerClient.getLocationStatus(app)) {
+                is BrokerResult.Failure -> {
+                    _state.update {
+                        it.copy(
+                            isLoadingPharmacies = false,
+                            isLivePharmacyList = false,
+                            pharmacies = emptyList(),
+                            nearbyPlacesState = statusResult.toUiState(),
+                            locationStatus = statusResult.message
+                        )
+                    }
+                    return@launch
                 }
-                return@launch
-            }
-
-            val coords = String.format(Locale.US, "%.3f, %.3f", loc.latitude, loc.longitude)
-            val locality = NearbyPharmacyService.reverseGeocodeLocality(app, loc.latitude, loc.longitude)
-            val areaLabel = locality ?: coords
-            _state.update {
-                it.copy(locationStatus = "Searching OpenStreetMap pharmacies near $areaLabel…")
-            }
-
-            try {
-                val liveList = NearbyPharmacyService.fetchOverpassPharmacies(loc.latitude, loc.longitude)
-                _state.update {
-                    it.copy(
-                        isLoadingPharmacies = false,
-                        isLivePharmacyList = true,
-                        pharmacies = liveList,
-                        locationStatus = if (liveList.isNotEmpty()) {
-                            "Live · ${liveList.size} pharmacies near $areaLabel"
-                        } else {
-                            "No pharmacies mapped within 5 km of $areaLabel — tap Open Maps"
+                is BrokerResult.Success -> {
+                    val status = statusResult.value
+                    if (status.permissionState == LocationPermissionState.DENIED) {
+                        val err = BrokerUiState.Error(
+                            code = SuperCoreBrokerErrorCode.PERMISSION_MISSING,
+                            message = "Location permission is denied in SuperCore. Grant location access in SuperCore to search nearby care.",
+                            action = SuperCoreErrorAction.OPEN_SUPERCORE_PERMISSIONS
+                        )
+                        _state.update {
+                            it.copy(
+                                isLoadingPharmacies = false,
+                                isLivePharmacyList = false,
+                                pharmacies = emptyList(),
+                                nearbyPlacesState = err,
+                                locationStatus = err.message
+                            )
                         }
-                    )
+                        return@launch
+                    }
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                _state.update {
-                    it.copy(
-                        isLoadingPharmacies = false,
-                        isLivePharmacyList = false,
-                        pharmacies = MedicineStripParser.fallbackPharmacies,
-                        locationStatus = "Network offline near $areaLabel — showing fallback directory"
+            }
+
+            val fixResult = if (useLastLocation) {
+                brokerClient.getLastLocation(app)
+            } else {
+                brokerClient.getFreshLocation(app)
+            }
+
+            val fix = when (fixResult) {
+                is BrokerResult.Success -> fixResult.value
+                is BrokerResult.Failure -> {
+                    _state.update {
+                        it.copy(
+                            isLoadingPharmacies = false,
+                            isLivePharmacyList = false,
+                            pharmacies = emptyList(),
+                            nearbyPlacesState = fixResult.toUiState(),
+                            locationStatus = fixResult.message
+                        )
+                    }
+                    return@launch
+                }
+            }
+
+            val coords = String.format(Locale.US, "%.4f, %.4f", fix.latitude, fix.longitude)
+            _state.update {
+                it.copy(
+                    currentLocationFix = fix,
+                    geocodeState = BrokerUiState.Loading,
+                    locationStatus = "Resolving address & searching nearby $category around $coords…"
+                )
+            }
+
+            val geoResult = brokerClient.reverseGeocode(app, fix.latitude, fix.longitude)
+            val areaLabel = when (geoResult) {
+                is BrokerResult.Success -> geoResult.value.primary?.shortLabel()?.ifBlank { coords } ?: coords
+                is BrokerResult.Failure -> coords
+            }
+            _state.update {
+                it.copy(
+                    geocodeState = geoResult.toUiState(),
+                    locationStatus = "Searching SuperCore $category places near $areaLabel…"
+                )
+            }
+
+            loadNearbyForFix(
+                app = app,
+                category = category,
+                latitude = fix.latitude,
+                longitude = fix.longitude,
+                areaLabel = areaLabel
+            )
+        }
+    }
+
+    fun lookupAddressQuery(rawQuery: String = _state.value.addressLookupQuery) {
+        val query = rawQuery.trim()
+        if (query.isEmpty()) return
+        val app = getApplication<Application>()
+        val category = _state.value.selectedPlaceCategory
+        geocodeJob?.cancel()
+        geocodeJob = viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    addressLookupQuery = query,
+                    geocodeState = BrokerUiState.Loading,
+                    isLoadingPharmacies = true,
+                    nearbyPlacesState = BrokerUiState.Loading,
+                    locationStatus = "Geocoding \"$query\" via SuperCore…"
+                )
+            }
+            when (val geoRes = brokerClient.forwardGeocode(app, query)) {
+                is BrokerResult.Failure -> {
+                    _state.update {
+                        it.copy(
+                            geocodeState = geoRes.toUiState(),
+                            isLoadingPharmacies = false,
+                            nearbyPlacesState = geoRes.toUiState(),
+                            locationStatus = geoRes.message
+                        )
+                    }
+                }
+                is BrokerResult.Success -> {
+                    val primary = geoRes.value.primary
+                    val lat = primary?.latitude
+                    val lon = primary?.longitude
+                    if (lat == null || lon == null) {
+                        _state.update {
+                            it.copy(
+                                geocodeState = BrokerUiState.Success(geoRes.value),
+                                isLoadingPharmacies = false,
+                                isLivePharmacyList = false,
+                                pharmacies = emptyList(),
+                                nearbyPlacesState = BrokerUiState.Error(
+                                    code = SuperCoreBrokerErrorCode.PROVIDER_UNAVAILABLE,
+                                    message = "No coordinates found for \"$query\". Try another area or PIN code.",
+                                    action = SuperCoreErrorAction.RETRY
+                                ),
+                                locationStatus = "No matching address coordinates found for \"$query\"."
+                            )
+                        }
+                        return@launch
+                    }
+                    val areaLabel = primary.shortLabel().ifBlank { query }
+                    val syntheticFix = BrokerLocationFix(
+                        latitude = lat,
+                        longitude = lon,
+                        source = "geocode"
+                    )
+                    _state.update {
+                        it.copy(
+                            geocodeState = BrokerUiState.Success(geoRes.value),
+                            currentLocationFix = syntheticFix,
+                            locationStatus = "Searching SuperCore $category places near $areaLabel…"
+                        )
+                    }
+                    loadNearbyForFix(
+                        app = app,
+                        category = category,
+                        latitude = lat,
+                        longitude = lon,
+                        areaLabel = areaLabel
                     )
                 }
             }
         }
     }
+
+    private fun refreshNearbyAroundCoordinates(
+        latitude: Double,
+        longitude: Double,
+        areaLabel: String
+    ) {
+        val app = getApplication<Application>()
+        val category = _state.value.selectedPlaceCategory
+        pharmacyJob?.cancel()
+        pharmacyJob = viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    isLoadingPharmacies = true,
+                    nearbyPlacesState = BrokerUiState.Loading,
+                    locationStatus = "Searching SuperCore $category places near $areaLabel…"
+                )
+            }
+            loadNearbyForFix(
+                app = app,
+                category = category,
+                latitude = latitude,
+                longitude = longitude,
+                areaLabel = areaLabel
+            )
+        }
+    }
+
+    private suspend fun loadNearbyForFix(
+        app: Application,
+        category: String,
+        latitude: Double,
+        longitude: Double,
+        areaLabel: String
+    ) {
+        when (
+            val nearbyResult = brokerClient.getNearbyPlaces(
+                context = app,
+                category = category,
+                latitude = latitude,
+                longitude = longitude,
+                radiusMeters = 5_000,
+                maxResults = 25
+            )
+        ) {
+            is BrokerResult.Success -> {
+                val mapped = nearbyResult.value.places.mapIndexed { idx, place ->
+                    NearbyPharmacyService.fromBrokerPlace(place, idx)
+                }
+                val categoryNoun = if (category == "all") "healthcare places" else "${category} places"
+                _state.update {
+                    it.copy(
+                        isLoadingPharmacies = false,
+                        isLivePharmacyList = true,
+                        pharmacies = mapped,
+                        nearbyPlacesState = BrokerUiState.Success(nearbyResult.value),
+                        locationStatus = if (mapped.isNotEmpty()) {
+                            "SuperCore · ${mapped.size} $categoryNoun near $areaLabel"
+                        } else {
+                            "No $categoryNoun mapped within 5 km of $areaLabel."
+                        }
+                    )
+                }
+            }
+            is BrokerResult.Failure -> {
+                _state.update {
+                    it.copy(
+                        isLoadingPharmacies = false,
+                        isLivePharmacyList = false,
+                        pharmacies = emptyList(),
+                        nearbyPlacesState = nearbyResult.toUiState(),
+                        locationStatus = nearbyResult.message
+                    )
+                }
+            }
+        }
+    }
+
+    private fun areaLabelFromState(fix: BrokerLocationFix): String {
+        val geo = (_state.value.geocodeState as? BrokerUiState.Success)?.data?.primary
+        return geo?.shortLabel()?.takeIf { it.isNotBlank() }
+            ?: String.format(Locale.US, "%.4f, %.4f", fix.latitude, fix.longitude)
+    }
+
+    fun exportLocalDataJson(): String = exportLocalBackupJson()
 
     fun exportLocalBackupJson(): String {
         val currentBills = repo.getBills()
@@ -667,6 +898,96 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
             put("bills", billsArr)
             put("reminders", remArr)
         }.toString(2)
+    }
+
+    /**
+     * Imports bills and reminders from an exported JSON payload without destroying unrelated local items.
+     * Returns Pair(importedBillsCount, importedRemindersCount).
+     */
+    fun importLocalDataJson(rawJson: String): Result<Pair<Int, Int>> = runCatching {
+        val trimmed = rawJson.trim()
+        require(trimmed.isNotEmpty()) { "Selected file is empty." }
+        val root = org.json.JSONObject(trimmed)
+        val hasBills = root.has("bills") && root.optJSONArray("bills") != null
+        val hasReminders = root.has("reminders") && root.optJSONArray("reminders") != null
+        require(hasBills || hasReminders) {
+            "Selected file does not contain HealthIndia360 bills or reminders."
+        }
+
+        val parsedBills = mutableListOf<MedicineBill>()
+        val billsArr = root.optJSONArray("bills")
+        if (billsArr != null) {
+            for (i in 0 until billsArr.length()) {
+                val o = billsArr.optJSONObject(i) ?: continue
+                val title = o.optString("title").trim()
+                if (title.isBlank()) continue
+                val id = o.optString("id").trim().ifBlank { UUID.randomUUID().toString() }
+                parsedBills += MedicineBill(
+                    id = id,
+                    title = title,
+                    pharmacyName = o.optString("pharmacyName").trim(),
+                    amountInr = o.optDouble("amountInr", 0.0).let { if (it.isNaN() || it < 0.0) 0.0 else it },
+                    date = o.optString("date", TimeUtil.todayStr()).trim().ifBlank { TimeUtil.todayStr() },
+                    category = o.optString("category", "Medicine").trim().ifBlank { "Medicine" }
+                )
+            }
+        }
+
+        val parsedReminders = mutableListOf<MedicineReminder>()
+        val remArr = root.optJSONArray("reminders")
+        if (remArr != null) {
+            for (i in 0 until remArr.length()) {
+                val o = remArr.optJSONObject(i) ?: continue
+                val medName = o.optString("medicineName").trim()
+                if (medName.isBlank()) continue
+                val id = o.optString("id").trim().ifBlank { UUID.randomUUID().toString() }
+                val rawTime = o.optString("time", "08:00").trim()
+                val validTime = if (com.healthindia360.app.reminder.MedicineReminders.parseMinuteOfDay(rawTime) != null) {
+                    rawTime
+                } else {
+                    "08:00"
+                }
+                parsedReminders += MedicineReminder(
+                    id = id,
+                    medicineName = medName,
+                    dosage = o.optString("dosage", "1 tablet").trim().ifBlank { "1 tablet" },
+                    time = validTime,
+                    scheduleNote = o.optString("scheduleNote", "Daily").trim().ifBlank { "Daily" },
+                    enabled = o.optBoolean("enabled", true),
+                    takenToday = o.optBoolean("takenToday", false),
+                    snoozedUntilMillis = o.optLong("snoozedUntilMillis", 0L).coerceAtLeast(0L),
+                    takenDate = o.optString("takenDate", "").trim()
+                )
+            }
+        }
+
+        val existingBills = repo.getBills().associateBy { it.id }.toMutableMap()
+        parsedBills.forEach { existingBills[it.id] = it }
+        repo.saveBills(existingBills.values.toList())
+
+        val existingReminders = repo.getReminders().associateBy { it.id }.toMutableMap()
+        parsedReminders.forEach { existingReminders[it.id] = it }
+        val mergedReminders = existingReminders.values.toList()
+        repo.saveReminders(mergedReminders)
+
+        val app = getApplication<Application>()
+        parsedReminders.filter { it.enabled }.forEach { reminder ->
+            com.healthindia360.app.reminder.MedicineReminders.scheduleDaily(app, reminder)
+        }
+        refresh()
+        if (parsedBills.isNotEmpty()) {
+            syncManager()?.notifyLocalMutation(
+                namespace = "bill",
+                mutatedIds = parsedBills.map { it.id }
+            )
+        }
+        if (parsedReminders.isNotEmpty()) {
+            syncManager()?.notifyLocalMutation(
+                namespace = "reminder",
+                mutatedIds = parsedReminders.map { it.id }
+            )
+        }
+        parsedBills.size to parsedReminders.size
     }
 
     fun resetMedicineDemoData() {

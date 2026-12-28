@@ -7,5 +7,12 @@
     <string name="readiness_daily_score_label">Daily Readiness · %1$s/%2$s</string>
     <string name="sections_sheet_title">Sections</string>
     <string name="sections_all_content_description">All sections</string>
-    <string name="insights_readiness_table_button">Readiness table</string>
+    <string name="insights_readiness_table_button">Your Activity Table</string>
+    <string name="insights_activity_table_title">Your Activity Table</string>
+    <string name="insights_voice_listening">Listening… release to finish</string>
+    <string name="insights_voice_rationale_title">Allow microphone for voice prompts</string>
+    <string name="insights_voice_rationale_body">Hold the mic button anytime to dictate a health question. Audio is processed only when you hold to speak.</string>
+    <string name="insights_voice_allow_button">Allow mic</string>
+    <string name="insights_voice_unavailable">Voice recognition is unavailable on this device.</string>
+    <string name="insights_voice_permission_denied">Microphone permission is needed to use hold-to-speak.</string>
 </resources>

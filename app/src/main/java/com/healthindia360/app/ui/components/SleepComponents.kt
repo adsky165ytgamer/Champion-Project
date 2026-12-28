@@ -28,6 +28,9 @@ import com.healthindia360.app.data.SleepEntry
 import com.healthindia360.app.data.SleepMath
 import com.healthindia360.app.ui.theme.HeroShape
 import com.healthindia360.app.ui.theme.HeroShapeAlt
+import com.healthindia360.app.ui.theme.semanticColors
+import com.projectdown.stack.ui.DownAuroraProgressBar
+import com.projectdown.stack.ui.auroraMeshBackground
 
 /**
  * A big number that never wraps: single line, no soft wrap, and the font shrinks step by
@@ -67,19 +70,10 @@ fun HeroSleepCard(
     summary: SleepDailySummary,
     modifier: Modifier = Modifier
 ) {
-    val gradient = Brush.linearGradient(
-        listOf(
-            MaterialTheme.colorScheme.primaryContainer,
-            MaterialTheme.colorScheme.tertiaryContainer,
-            MaterialTheme.colorScheme.primaryContainer
-        )
-    )
-    val onHero = MaterialTheme.colorScheme.onPrimaryContainer
-    val progress by animateFloatAsState(
-        targetValue = summary.progressRatio.coerceIn(0f, 1f),
-        animationSpec = spring(stiffness = 200f, dampingRatio = 0.8f),
-        label = "sleepProgress"
-    )
+    val colors = MaterialTheme.colorScheme
+    val semantics = MaterialTheme.semanticColors
+    val onHero = colors.onSurface
+    val progressRatio = summary.progressRatio.coerceIn(0f, 1f)
 
     Card(
         colors = CardDefaults.cardColors(containerColor = Color.Transparent),
@@ -90,8 +84,14 @@ fun HeroSleepCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(gradient, HeroShape)
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), HeroShape)
+                .auroraMeshBackground(
+                    accentA = colors.tertiary,
+                    accentB = colors.secondary,
+                    accentC = colors.primary,
+                    shape = HeroShape,
+                    active = true,
+                    intensity = if (progressRatio > 0f) 0.90f else 0.55f
+                )
                 .padding(start = 28.dp, end = 24.dp, top = 22.dp, bottom = 22.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -99,11 +99,11 @@ fun HeroSleepCard(
                 Icon(
                     painterResource(R.drawable.ic_nav_sleep),
                     contentDescription = null,
-                    tint = onHero,
+                    tint = colors.tertiary,
                     modifier = Modifier.size(24.dp)
                 )
                 Spacer(Modifier.width(8.dp))
-                Text("Today's Sleep", style = MaterialTheme.typography.labelLarge, color = onHero)
+                Text("Today's Sleep", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
             }
 
             Row(verticalAlignment = Alignment.Bottom) {
@@ -113,26 +113,24 @@ fun HeroSleepCard(
                     modifier = Modifier.weight(1f, fill = false)
                 )
                 Spacer(Modifier.width(6.dp))
-                Text("hr", style = MaterialTheme.typography.titleLarge, color = onHero, maxLines = 1)
+                Text("hr", style = MaterialTheme.typography.titleLarge, color = colors.onSurfaceVariant, maxLines = 1)
             }
             Text(
                 if (summary.entryCount == 0) "Nothing logged yet today"
                 else "${SleepMath.formatDuration(summary.totalMinutes)} exact  ·  ${summary.entryCount} " +
                     if (summary.entryCount == 1) "entry" else "entries",
                 style = MaterialTheme.typography.bodyLarge,
-                color = onHero
+                color = colors.onSurfaceVariant
             )
 
             Column {
-                LinearProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(10.dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(onHero.copy(alpha = 0.2f)),
-                    color = onHero,
-                    trackColor = Color.Transparent
+                DownAuroraProgressBar(
+                    progress = progressRatio,
+                    accentA = colors.tertiary,
+                    accentB = colors.primary,
+                    accentC = semantics.info,
+                    height = 10.dp,
+                    modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(6.dp))
                 Row(
@@ -142,13 +140,13 @@ fun HeroSleepCard(
                     Text(
                         "Goal ${SleepMath.formatHours(summary.goalHours)} hr",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = onHero,
+                        color = colors.onSurfaceVariant,
                         maxLines = 1
                     )
                     Text(
-                        "${(progress * 100).toInt()}%",
+                        "${(progressRatio * 100).toInt()}%",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = onHero,
+                        color = colors.onSurfaceVariant,
                         maxLines = 1
                     )
                 }
@@ -162,7 +160,7 @@ fun HeroSleepCard(
                 Text(
                     "7-Day Avg (0.5 hr): ${SleepMath.formatHours(summary.multiDayAverageHalfHours)} hr",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = onHero,
+                    color = colors.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)

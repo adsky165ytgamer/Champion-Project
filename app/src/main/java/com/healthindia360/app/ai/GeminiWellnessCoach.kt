@@ -44,6 +44,11 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "deadline exceeded",
 )
 
+enum class CoachModelMode {
+    STANDARD,
+    SMART
+}
+
 data class GeminiInsightsOutcome(
     val report: InsightsReport,
     val aiSummary: String
@@ -287,8 +292,11 @@ class GeminiWellnessCoach {
         takenTodayCount: Int,
         history: List<Content>,
         userQuestion: String,
+        mode: CoachModelMode = CoachModelMode.SMART,
+        attachedBitmap: android.graphics.Bitmap? = null,
         onPartialReply: (String) -> Unit
     ): String {
+        val targetModel = if (mode == CoachModelMode.STANDARD) fallbackChatModel else primaryChatModel
         val contextualPrompt = buildString {
             appendLine("Current user metrics (${snapshot.dateKey}):")
             appendLine("Water ${snapshot.waterTotalMl}/${snapshot.waterGoalMl} ml | Steps ${snapshot.stepsTotal}/${snapshot.stepsGoal} | Exercise ${snapshot.exerciseMinutes}/${snapshot.exerciseGoalMinutes} min | Sleep ${snapshot.sleepRoundedHalfHours}/${snapshot.sleepGoalHours} hr | ${report.windowDays}-day readiness ${report.readinessScore}/100 (${report.statusLabel}) | Meds taken $takenTodayCount/$activeRemindersCount.")
@@ -297,13 +305,20 @@ class GeminiWellnessCoach {
             append(userQuestion.trim())
         }
 
+        val userContent = content {
+            text(contextualPrompt)
+            if (attachedBitmap != null) {
+                image(attachedBitmap)
+            }
+        }
+
         val fullReply = runWithFallback(
-            primary = primaryChatModel,
+            primary = targetModel,
             fallback = fallbackChatModel
         ) { model ->
             val chat = model.startChat(history = history)
             val accumulated = StringBuilder()
-            chat.sendMessageStream(contextualPrompt).collect { chunk ->
+            chat.sendMessageStream(userContent).collect { chunk ->
                 val delta = chunk.text
                 if (!delta.isNullOrEmpty()) {
                     accumulated.append(delta)

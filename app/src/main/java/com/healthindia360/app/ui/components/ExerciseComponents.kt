@@ -27,6 +27,8 @@ import com.healthindia360.app.data.ExerciseEntry
 import com.healthindia360.app.data.ExerciseRoutine
 import com.healthindia360.app.ui.theme.HeroShape
 import com.healthindia360.app.ui.theme.HeroShapeAlt
+import com.healthindia360.app.ui.theme.semanticColors
+import com.projectdown.stack.ui.auroraMeshBackground
 
 /** Hero card: Today's Exercise Time + distance, count, and hydration checkpoints. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -45,13 +47,8 @@ fun HeroExerciseCard(
         animationSpec = androidx.compose.animation.core.spring(stiffness = 300f, dampingRatio = 0.7f)
     )
 
-    val gradient = Brush.linearGradient(
-        listOf(
-            MaterialTheme.colorScheme.primaryContainer,
-            MaterialTheme.colorScheme.tertiaryContainer,
-            MaterialTheme.colorScheme.primaryContainer
-        )
-    )
+    val colors = MaterialTheme.colorScheme
+    val semantics = MaterialTheme.semanticColors
 
     Card(
         colors = CardDefaults.cardColors(containerColor = Color.Transparent),
@@ -65,11 +62,13 @@ fun HeroExerciseCard(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(gradient, HeroShape)
-                .border(
-                    width = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                    shape = HeroShape
+                .auroraMeshBackground(
+                    accentA = semantics.positive,
+                    accentB = colors.primary,
+                    accentC = semantics.info,
+                    shape = HeroShape,
+                    active = true,
+                    intensity = if (totalMinutes > 0) 0.90f else 0.55f
                 )
                 .clickable(
                     interactionSource = interaction,
@@ -86,14 +85,14 @@ fun HeroExerciseCard(
                     androidx.compose.material3.Icon(
                         androidx.compose.ui.res.painterResource(com.healthindia360.app.R.drawable.ic_nav_exercise),
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        tint = semantics.positive,
                         modifier = Modifier.size(24.dp)
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
                         "Today's Exercise",
                         style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                        color = colors.onSurfaceVariant
                     )
                 }
 
@@ -102,19 +101,19 @@ fun HeroExerciseCard(
                         Text(
                             "Exercise Time: $totalMinutes",
                             style = MaterialTheme.typography.displayMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                            color = colors.onSurface
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
                             "min",
                             style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                            color = colors.onSurfaceVariant
                         )
                     }
                     Text(
                         "$exerciseCount sessions · ${formatDistance(totalDistanceM)} · $hydrationCount hydration checkpoints",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                        color = colors.onSurfaceVariant
                     )
                 }
 
@@ -122,13 +121,13 @@ fun HeroExerciseCard(
                     Icon(
                         Icons.Filled.DateRange,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        tint = colors.primary,
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
                         "Distance covered: ${formatDistance(totalDistanceM)}",
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                        color = colors.onSurfaceVariant
                     )
                 }
             }

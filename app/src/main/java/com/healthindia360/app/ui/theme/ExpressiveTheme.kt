@@ -15,6 +15,7 @@ import com.projectdown.stack.ui.DownHeroShape
 import com.projectdown.stack.ui.DownHeroShapeAlt
 import com.projectdown.stack.ui.DownSemanticColors
 import com.projectdown.stack.ui.DownSpacing
+import com.projectdown.stack.ui.LocalDownIsDarkTheme
 import com.projectdown.stack.ui.LocalDownSemanticColors
 import com.projectdown.stack.ui.LocalHapticsEnabled as DownLocalHapticsEnabled
 
@@ -26,6 +27,7 @@ typealias HealthSemanticColors = DownSemanticColors
 
 val LocalHealthSemanticColors = LocalDownSemanticColors
 val LocalHapticsEnabled = DownLocalHapticsEnabled
+val LocalIsDarkTheme = LocalDownIsDarkTheme
 
 val MaterialTheme.semanticColors: HealthSemanticColors
     @Composable

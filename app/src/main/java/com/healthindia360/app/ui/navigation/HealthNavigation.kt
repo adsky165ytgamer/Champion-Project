@@ -7,7 +7,6 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,9 +22,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -33,9 +35,7 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
@@ -44,10 +44,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -55,11 +59,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import com.healthindia360.app.R
 import com.healthindia360.app.ui.theme.HealthHaptics
 import com.healthindia360.app.ui.theme.HealthSpacing
 import com.healthindia360.app.ui.theme.LocalHapticsEnabled
+import com.healthindia360.app.ui.theme.LocalIsDarkTheme
 import com.healthindia360.app.ui.theme.expressivePress
 import com.healthindia360.app.ui.theme.semanticColors
 import com.projectdown.stack.optimizer.AnimationBudget
@@ -217,9 +225,14 @@ internal fun HealthNavIcon(
 }
 
 /**
- * Authentic Material 3 Expressive [HorizontalFloatingToolbar] paired with a companion
- * [FloatingToolbarDefaults.VibrantFloatingActionButton] for compact screens.
- * Wrapped cleanly inside a bottom bar slot so `Scaffold` reserves exact space above it.
+ * Unified borderless Material 3 Expressive navigation pill folding the primary routes
+ * and the Sections more-options control inside one continuous capsule surface.
+ *
+ * - When [integrated] is `false`, floats cleanly over scrolling content with frosted
+ *   translucency and soft elevation shadow (no hairline border or cutout).
+ * - When [integrated] is `true`, docks smoothly inside the AI Insights footer below the composer.
+ * - Tapping the merged more-options control opens an anchored frosted Sections pop-up directly
+ *   above the control (unless an explicit [onOpenAllApps] override is supplied).
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -227,48 +240,75 @@ fun HealthNavigationBar(
     currentKey: HealthNavKey,
     onNavigate: (HealthNavKey) -> Unit,
     onLongPressRoute: (HealthNavKey) -> Unit = {},
-    onOpenAllApps: () -> Unit = {},
+    onOpenAllApps: (() -> Unit)? = null,
+    isOverflowOpen: Boolean = false,
+    overflowSectionMetadata: Map<String, String> = emptyMap(),
+    animationBudget: AnimationBudget = AnimationBudget.FULL,
+    integrated: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val colors = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
     val view = LocalView.current
+    val density = LocalDensity.current
     val hapticsEnabled = LocalHapticsEnabled.current
+    val isDark = LocalIsDarkTheme.current
+
+    var overflowExpanded by rememberSaveable { mutableStateOf(false) }
+    val showMoreActive = if (onOpenAllApps != null) isOverflowOpen else overflowExpanded
+
+    val activeAccent by animateColorAsState(
+        targetValue = currentKey.themedAccent(),
+        animationSpec = motion.fastEffectsSpec(),
+        label = "navActiveAccent"
+    )
+    val activeContainer by animateColorAsState(
+        targetValue = currentKey.themedContainer(),
+        animationSpec = motion.fastEffectsSpec(),
+        label = "navActiveContainer"
+    )
+    val activeOnContainer by animateColorAsState(
+        targetValue = currentKey.themedOnContainer(),
+        animationSpec = motion.fastEffectsSpec(),
+        label = "navActiveOnContainer"
+    )
+
+    val pillContainer = if (integrated) {
+        if (isDark) colors.surfaceContainerHigh else colors.surfaceContainer
+    } else {
+        colors.surfaceContainerHigh.copy(alpha = if (isDark) 0.84f else 0.90f)
+    }
+    val popupContainer = colors.surfaceContainerHigh.copy(alpha = if (isDark) 0.92f else 0.95f)
+    val popupOffsetY = with(density) { -68.dp.roundToPx() }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .windowInsetsPadding(WindowInsets.navigationBars)
-            .padding(horizontal = HealthSpacing.Md, vertical = 12.dp)
+            .then(
+                if (integrated) {
+                    Modifier.padding(horizontal = HealthSpacing.Md, vertical = 4.dp)
+                } else {
+                    Modifier
+                        .windowInsetsPadding(WindowInsets.navigationBars)
+                        .padding(horizontal = HealthSpacing.Md, vertical = 12.dp)
+                }
+            )
             .testTag("command_thumb_toolbar"),
         contentAlignment = Alignment.Center
     ) {
-        HorizontalFloatingToolbar(
-            expanded = true,
-            colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
-            expandedShadowElevation = 10.dp,
-            collapsedShadowElevation = 10.dp,
-            modifier = Modifier.height(FloatingToolbarDefaults.ContainerSize),
-            floatingActionButton = {
-                FloatingToolbarDefaults.VibrantFloatingActionButton(
-                    onClick = {
-                        HealthHaptics.confirm(view, hapticsEnabled)
-                        onOpenAllApps()
-                    },
-                    containerColor = colors.tertiaryContainer,
-                    contentColor = colors.onTertiaryContainer,
-                    modifier = Modifier.testTag("toolbar_apps_fab")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Menu,
-                        contentDescription = stringResource(R.string.sections_all_content_description),
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-            },
-            content = {
+        Surface(
+            shape = CircleShape,
+            color = pillContainer,
+            tonalElevation = 0.dp,
+            shadowElevation = if (integrated) 0.dp else 10.dp
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)
+            ) {
                 HealthNavKey.primaryDestinations.forEach { dest ->
-                    val selected = currentKey::class == dest::class
+                    val selected = currentKey::class == dest::class && !showMoreActive
                     val tag = when (dest) {
                         HealthNavKey.CommandCenter -> "nav_tab_home"
                         HealthNavKey.Medications -> "nav_tab_meds"
@@ -276,26 +316,35 @@ fun HealthNavigationBar(
                         HealthNavKey.AiInsights -> "thumb_action_ai"
                         else -> "nav_tab_${dest.routeId}"
                     }
-                    val pillBg by animateColorAsState(
-                        targetValue = if (selected) colors.primary else Color.Transparent,
+                    val segmentBg by animateColorAsState(
+                        targetValue = if (selected) activeAccent else Color.Transparent,
                         animationSpec = motion.fastEffectsSpec(),
-                        label = "floatingToolbarPillBg"
+                        label = "unifiedPillBg"
                     )
                     val tint by animateColorAsState(
-                        targetValue = if (selected) colors.onPrimary else colors.onPrimaryContainer.copy(alpha = 0.88f),
+                        targetValue = if (selected) colors.onPrimary else colors.onSurfaceVariant,
                         animationSpec = motion.fastEffectsSpec(),
-                        label = "floatingToolbarTint"
+                        label = "unifiedPillTint"
                     )
                     Surface(
                         shape = CircleShape,
-                        color = pillBg,
+                        color = segmentBg,
+                        tonalElevation = 0.dp,
+                        shadowElevation = 0.dp,
                         modifier = Modifier
                             .heightIn(min = HealthSpacing.TouchTarget)
                             .clip(CircleShape)
                             .expressivePress(
+                                animationBudget = animationBudget,
                                 role = Role.Tab,
-                                onLongClick = { onLongPressRoute(dest) },
-                                onClick = { onNavigate(dest) }
+                                onLongClick = {
+                                    overflowExpanded = false
+                                    onLongPressRoute(dest)
+                                },
+                                onClick = {
+                                    overflowExpanded = false
+                                    onNavigate(dest)
+                                }
                             )
                             .testTag(tag)
                     ) {
@@ -325,8 +374,97 @@ fun HealthNavigationBar(
                         }
                     }
                 }
+
+                // Subtle merged more-options control inside the exact same capsule surface
+                Box(contentAlignment = Alignment.Center) {
+                    val moreBg by animateColorAsState(
+                        targetValue = if (showMoreActive) {
+                            activeAccent
+                        } else {
+                            activeContainer.copy(alpha = if (isDark) 0.50f else 0.62f)
+                        },
+                        animationSpec = motion.fastEffectsSpec(),
+                        label = "mergedMoreBg"
+                    )
+                    val moreTint by animateColorAsState(
+                        targetValue = if (showMoreActive) colors.onPrimary else activeOnContainer,
+                        animationSpec = motion.fastEffectsSpec(),
+                        label = "mergedMoreTint"
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = moreBg,
+                        tonalElevation = 0.dp,
+                        shadowElevation = 0.dp,
+                        modifier = Modifier
+                            .size(HealthSpacing.TouchTarget)
+                            .clip(CircleShape)
+                            .expressivePress(
+                                animationBudget = animationBudget,
+                                role = Role.Button,
+                                onClick = {
+                                    HealthHaptics.confirm(view, hapticsEnabled)
+                                    if (onOpenAllApps != null) {
+                                        onOpenAllApps()
+                                    } else {
+                                        overflowExpanded = !overflowExpanded
+                                    }
+                                }
+                            )
+                            .testTag("toolbar_apps_fab")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.Menu,
+                                contentDescription = stringResource(R.string.sections_all_content_description),
+                                tint = moreTint,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+
+                    if (overflowExpanded && onOpenAllApps == null) {
+                        Popup(
+                            alignment = Alignment.BottomEnd,
+                            offset = IntOffset(x = 0, y = popupOffsetY),
+                            onDismissRequest = { overflowExpanded = false },
+                            properties = PopupProperties(
+                                focusable = true,
+                                dismissOnBackPress = true,
+                                dismissOnClickOutside = true
+                            )
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(24.dp),
+                                color = popupContainer,
+                                contentColor = colors.onSurface,
+                                tonalElevation = 0.dp,
+                                shadowElevation = 12.dp,
+                                modifier = Modifier
+                                    .padding(horizontal = HealthSpacing.Md)
+                                    .widthIn(min = 264.dp, max = 340.dp)
+                                    .heightIn(max = 460.dp)
+                            ) {
+                                SectionsLauncherContent(
+                                    currentKey = currentKey,
+                                    onDismiss = { overflowExpanded = false },
+                                    onSelectRoute = { route ->
+                                        overflowExpanded = false
+                                        onNavigate(route)
+                                    },
+                                    animationBudget = animationBudget,
+                                    sectionMetadata = overflowSectionMetadata,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(HealthSpacing.Lg)
+                                )
+                            }
+                        }
+                    }
+                }
             }
-        )
+        }
     }
 }
 

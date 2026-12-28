@@ -120,9 +120,8 @@ fun DailyScheduleTableCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(24.dp))
             .background(colors.surfaceContainer)
-            .border(1.dp, colors.outlineVariant, RoundedCornerShape(20.dp))
             .padding(HealthSpacing.Lg)
             .testTag("meds_schedule_table"),
         verticalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
@@ -158,9 +157,8 @@ fun DailyScheduleTableCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(16.dp))
                 .background(colors.surfaceContainerLow)
-                .border(1.dp, colors.outlineVariant, RoundedCornerShape(14.dp))
         ) {
             Row(
                 modifier = Modifier

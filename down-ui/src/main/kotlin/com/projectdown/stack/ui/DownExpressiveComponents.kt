@@ -94,11 +94,20 @@ fun DownExpressiveHeaderCard(
     animationBudget: AnimationBudget = AnimationBudget.FULL
 ) {
     val (tick, _) = rememberDownHapticTriggers()
+    val colors = MaterialTheme.colorScheme
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .auroraMeshBackground(
+                accentA = colors.primary,
+                accentB = colors.tertiary,
+                accentC = colors.secondary,
+                shape = DownHeroShapeAlt,
+                intensity = 0.42f,
+                animationBudget = animationBudget
+            ),
         shape = DownHeroShapeAlt,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        color = Color.Transparent
     ) {
         Row(
             modifier = Modifier

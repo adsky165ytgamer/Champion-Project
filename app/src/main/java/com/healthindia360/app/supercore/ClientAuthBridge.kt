@@ -117,12 +117,9 @@ class ClientAuthBridge(
                 val detail = "SuperCore SHA-256 fingerprint is not configured. " +
                     "Set superCoreTrustedSha256 (Gradle property) or SUPERCORE_TRUSTED_SHA256 (env var)."
                 Log.w(TAG, "${SuperCoreContract.ERROR_UNTRUSTED_BROKER}: $detail")
-                handleUnavailableBroker(
-                    webClientId = webClientId,
-                    allowFallback = allowFallback,
-                    code = SuperCoreContract.ERROR_UNTRUSTED_BROKER,
-                    detail = detail
-                )
+                // Policy/trust mismatch never falls back.
+                emitDiagnostic(BrokerDiagnostic(SuperCoreContract.ERROR_UNTRUSTED_BROKER, detail, usedFallback = false))
+                reportFailure(code = SuperCoreContract.ERROR_UNTRUSTED_BROKER, detail = detail)
                 return
             }
             SuperCoreTrustResult.BrokerNotInstalled -> {
@@ -138,12 +135,23 @@ class ClientAuthBridge(
             }
             is SuperCoreTrustResult.UntrustedSignature -> {
                 Log.w(TAG, "${SuperCoreContract.ERROR_UNTRUSTED_BROKER}: ${trust.reason}")
-                handleUnavailableBroker(
-                    webClientId = webClientId,
-                    allowFallback = allowFallback,
-                    code = SuperCoreContract.ERROR_UNTRUSTED_BROKER,
-                    detail = trust.reason
-                )
+                emitDiagnostic(BrokerDiagnostic(SuperCoreContract.ERROR_UNTRUSTED_BROKER, trust.reason, usedFallback = false))
+                reportFailure(code = SuperCoreContract.ERROR_UNTRUSTED_BROKER, detail = trust.reason)
+                return
+            }
+        }
+
+        if (SuperCoreDataBridge.isAccessProviderPresent(activity)) {
+            val access = SuperCoreDataBridge.checkAccess(
+                context = activity,
+                capability = AccessCapability.ACCOUNT_SIGN_IN,
+                trustEvaluator = trustEvaluator
+            )
+            if (access.status.isHardStop) {
+                val diagCode = access.deniedLayer ?: access.status.name
+                val msg = access.message ?: SuperCoreDataBridge.quietBlockedMessage(access.status)
+                emitDiagnostic(BrokerDiagnostic(diagCode, msg, usedFallback = false))
+                reportFailure(code = diagCode, detail = msg)
                 return
             }
         }
@@ -154,7 +162,65 @@ class ClientAuthBridge(
             putExtra(SuperCoreContract.EXTRA_CALLER_PACKAGE, activity.packageName)
             putExtra(SuperCoreContract.EXTRA_CALLER_APP_NAME, callerAppName)
             putExtra(SuperCoreContract.EXTRA_WEB_CLIENT_ID, webClientId)
+            SuperCoreDataBridge.clearNewTaskFlag(this)
         }
+        launchBrokerIntent(brokerIntent, webClientId = webClientId, allowFallback = allowFallback)
+    }
+
+    fun launchSwitchAccount(webClientId: String) {
+        if (webClientId.isBlank()) {
+            reportFailure(
+                code = SuperCoreContract.ERROR_MISSING_CLIENT_ID,
+                detail = "Google OAuth Web Client ID is missing."
+            )
+            return
+        }
+        pendingWebClientId = webClientId
+        emitDiagnostic(null)
+
+        when (
+            val plan = SuperCoreDataBridge.prepareSwitchAccount(
+                context = activity,
+                webClientId = webClientId,
+                trustEvaluator = trustEvaluator
+            )
+        ) {
+            is SwitchAccountPlan.LaunchSuperCore -> {
+                pendingAllowFallback = false
+                launchBrokerIntent(plan.intent, webClientId = webClientId, allowFallback = false)
+            }
+            is SwitchAccountPlan.FallbackCredentialManager -> {
+                pendingAllowFallback = true
+                emitDiagnostic(
+                    BrokerDiagnostic(
+                        code = AccessStatus.UNAVAILABLE.name,
+                        detail = plan.reason,
+                        usedFallback = true
+                    )
+                )
+                launchCredentialManagerFallback(plan.webClientId)
+            }
+            is SwitchAccountPlan.Blocked -> {
+                pendingAllowFallback = false
+                val diagCode = plan.deniedLayer ?: plan.status.name
+                emitDiagnostic(
+                    BrokerDiagnostic(
+                        code = diagCode,
+                        detail = plan.message,
+                        usedFallback = false
+                    )
+                )
+                reportFailure(code = diagCode, detail = plan.message)
+            }
+        }
+    }
+
+    private fun launchBrokerIntent(
+        brokerIntent: Intent,
+        webClientId: String,
+        allowFallback: Boolean
+    ) {
+        SuperCoreDataBridge.clearNewTaskFlag(brokerIntent)
         lastLaunchedBrokerIntent = brokerIntent
 
         Log.i(TAG, "Launching SuperCore sign-in broker (${SuperCoreContract.ACTION_SIGN_IN}) for ${activity.packageName}.")
@@ -261,7 +327,18 @@ class ClientAuthBridge(
                     )
                 } else {
                     val code = errorCode ?: SuperCoreContract.ERROR_PROVIDER_ERROR
+                    val pinMismatchDetail = if (
+                        code == SuperCoreContract.ERROR_UNAUTHORIZED_CALLER ||
+                        code == SuperCoreContract.ERROR_CALLER_PACKAGE_MISMATCH
+                    ) {
+                        SuperCoreTrustGuard.callerPinMismatchDiagnostic(activity, code).also {
+                            Log.w(TAG, it)
+                        }
+                    } else {
+                        null
+                    }
                     val detail = errorDetail
+                        ?: pinMismatchDetail
                         ?: "SuperCore sign-in failed (resultCode=$resultCode, code=$code)."
                     Log.w(
                         TAG,

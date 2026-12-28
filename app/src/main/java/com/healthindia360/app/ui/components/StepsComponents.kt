@@ -27,6 +27,9 @@ import com.healthindia360.app.data.StridePreset
 import com.healthindia360.app.data.WalkType
 import com.healthindia360.app.ui.theme.HeroShape
 import com.healthindia360.app.ui.theme.HeroShapeAlt
+import com.healthindia360.app.ui.theme.semanticColors
+import com.projectdown.stack.ui.DownAuroraProgressBar
+import com.projectdown.stack.ui.auroraMeshBackground
 
 /** Hero card: today's steps, distance, goal progress, and (labelled) estimates. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -49,13 +52,9 @@ fun HeroStepCard(
         animationSpec = androidx.compose.animation.core.spring(stiffness = 300f, dampingRatio = 0.7f)
     )
 
-    val gradient = Brush.linearGradient(
-        listOf(
-            MaterialTheme.colorScheme.primaryContainer,
-            MaterialTheme.colorScheme.tertiaryContainer,
-            MaterialTheme.colorScheme.primaryContainer
-        )
-    )
+    val colors = MaterialTheme.colorScheme
+    val semantics = MaterialTheme.semanticColors
+    val fraction = (progress / 100f).coerceIn(0f, 1f)
 
     Card(
         colors = CardDefaults.cardColors(containerColor = Color.Transparent),
@@ -69,11 +68,13 @@ fun HeroStepCard(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(gradient, HeroShape)
-                .border(
-                    width = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                    shape = HeroShape
+                .auroraMeshBackground(
+                    accentA = colors.primary,
+                    accentB = colors.tertiary,
+                    accentC = semantics.info,
+                    shape = HeroShape,
+                    active = true,
+                    intensity = if (fraction > 0f) 0.90f else 0.55f
                 )
                 .clickable(
                     interactionSource = interaction,
@@ -90,14 +91,14 @@ fun HeroStepCard(
                     Icon(
                         Icons.Filled.DateRange,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        tint = colors.primary,
                         modifier = Modifier.size(24.dp)
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
                         "Today's Steps",
                         style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                        color = colors.onSurfaceVariant
                     )
                 }
 
@@ -106,32 +107,30 @@ fun HeroStepCard(
                         Text(
                             "$totalSteps",
                             style = MaterialTheme.typography.displayLarge.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                            color = colors.onSurface
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
                             "steps",
                             style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                            color = colors.onSurfaceVariant
                         )
                     }
                     Text(
                         "$distanceKm km  ·  $distanceM m",
                         style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                        color = colors.onSurfaceVariant
                     )
                 }
 
                 Column {
-                    LinearProgressIndicator(
-                        progress = { (progress / 100f).coerceIn(0f, 1f) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(10.dp)
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.2f)),
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        trackColor = Color.Transparent
+                    DownAuroraProgressBar(
+                        progress = fraction,
+                        accentA = colors.primary,
+                        accentB = colors.tertiary,
+                        accentC = semantics.info,
+                        height = 10.dp,
+                        modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(Modifier.height(6.dp))
                     Row(
@@ -141,26 +140,26 @@ fun HeroStepCard(
                         Text(
                             "Goal $goal · $progress%",
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                            color = colors.onSurfaceVariant
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 "≈ ${estimatedCalories.toInt()} kcal est.",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                color = colors.onSurfaceVariant
                             )
                             Spacer(Modifier.width(12.dp))
                             Text(
                                 "≈ $estimatedMinutes min est.",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                color = colors.onSurfaceVariant
                             )
                             if (goalReached) {
                                 Spacer(Modifier.width(8.dp))
                                 Icon(
                                     Icons.Filled.Check,
                                     contentDescription = "Goal reached",
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    tint = semantics.positive,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }

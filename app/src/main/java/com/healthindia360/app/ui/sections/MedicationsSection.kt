@@ -72,6 +72,9 @@ import com.healthindia360.app.ui.theme.TabularMonoStyle
 import com.healthindia360.app.ui.theme.expressivePress
 import com.healthindia360.app.ui.theme.semanticColors
 import com.projectdown.stack.optimizer.AnimationBudget
+import com.projectdown.stack.ui.DownAuroraProgressBar
+import com.projectdown.stack.ui.auroraMeshBackground
+import com.projectdown.stack.ui.downIdleCardColor
 
 private enum class ReminderFilter(val label: String) {
     ALL("All"),
@@ -99,7 +102,7 @@ private enum class ReminderSort(val label: String) {
 fun MedicationsSection(
     vm: MedicineViewModel,
     state: MedicineUiState,
-    @Suppress("UNUSED_PARAMETER") animationBudget: AnimationBudget,
+    animationBudget: AnimationBudget,
     onJumpToBills: () -> Unit,
     bottomContentPadding: Dp = HealthSpacing.Xxl
 ) {
@@ -205,6 +208,10 @@ fun MedicationsSection(
                     actionContainer = semantics.positiveContainer,
                     actionIconRes = R.drawable.ic_bento_ocr,
                     actionTestTag = "meds_ocr_camera_button",
+                    auroraAccentA = semantics.positive,
+                    auroraAccentB = colors.primary,
+                    auroraAccentC = semantics.info,
+                    animationBudget = animationBudget,
                     onActionClick = { showScannerSheet = true }
                 )
             }
@@ -226,14 +233,20 @@ fun MedicationsSection(
                 }
             }
 
-            // Focal adherence summary card
+            // Focal adherence summary card with vibrant aurora mesh & multi-stop progress bar
             item {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(colors.surfaceContainer)
-                        .border(1.dp, colors.outlineVariant, RoundedCornerShape(20.dp))
+                        .auroraMeshBackground(
+                            accentA = semantics.positive,
+                            accentB = colors.primary,
+                            accentC = semantics.info,
+                            shape = RoundedCornerShape(24.dp),
+                            active = adherenceRatio > 0f,
+                            intensity = if (adherenceRatio >= 1f) 0.90f else 0.78f,
+                            animationBudget = animationBudget
+                        )
                         .padding(HealthSpacing.Lg),
                     verticalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
                 ) {
@@ -264,10 +277,13 @@ fun MedicationsSection(
                             modifier = Modifier.testTag("meds_add_reminder_button")
                         )
                     }
-                    LinearWavyProgressIndicator(
-                        progress = { adherenceRatio },
-                        color = semantics.positive,
-                        trackColor = colors.surfaceContainerHighest,
+                    DownAuroraProgressBar(
+                        progress = adherenceRatio,
+                        accentA = semantics.positive,
+                        accentB = colors.primary,
+                        accentC = semantics.info,
+                        height = 10.dp,
+                        animationBudget = animationBudget,
                         modifier = Modifier.fillMaxWidth()
                     )
                     Row(
@@ -494,9 +510,8 @@ private fun ReminderSectionCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(colors.surfaceContainer)
-            .border(1.dp, colors.outlineVariant, RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(24.dp))
+            .background(if (items.isEmpty()) downIdleCardColor() else colors.surfaceContainer)
             .padding(HealthSpacing.Lg)
             .testTag(sectionTag),
         verticalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
@@ -510,7 +525,7 @@ private fun ReminderSectionCard(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = colors.onSurface
+                color = if (items.isEmpty()) colors.onSurfaceVariant else colors.onSurface
             )
             Text(
                 text = "${items.size}",
@@ -530,13 +545,15 @@ private fun ReminderSectionCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(16.dp))
                     .background(colors.surfaceContainerLow)
-                    .border(1.dp, colors.outlineVariant, RoundedCornerShape(14.dp))
             ) {
                 visibleItems.forEachIndexed { idx, rem ->
                     if (idx > 0) {
-                        HorizontalDivider(thickness = 1.dp, color = colors.outlineVariant)
+                        HorizontalDivider(
+                            thickness = 1.dp,
+                            color = colors.outlineVariant.copy(alpha = 0.45f)
+                        )
                     }
                     ReminderRow(
                         reminder = rem,

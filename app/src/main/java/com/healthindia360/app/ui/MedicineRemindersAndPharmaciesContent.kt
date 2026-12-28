@@ -354,12 +354,6 @@ fun NearbyPharmaciesSection(vm: MedicineViewModel) {
     val context = LocalContext.current
     var mapsNotice by remember { mutableStateOf<String?>(null) }
 
-    val locationLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        vm.refreshNearbyLocation(permissionGranted = granted)
-    }
-
     val filtered = remember(state.pharmacies, state.pharmacyQuery, state.only24Hours) {
         val q = state.pharmacyQuery.trim()
         state.pharmacies.filter { pharmacy ->
@@ -413,13 +407,7 @@ fun NearbyPharmaciesSection(vm: MedicineViewModel) {
                     color = MaterialTheme.colorScheme.onPrimaryContainer
                 )
                 FilledTonalButton(
-                    onClick = {
-                        runCatching {
-                            locationLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
-                        }.onFailure {
-                            vm.refreshNearbyLocation(permissionGranted = false)
-                        }
-                    },
+                    onClick = { vm.refreshNearbyPlaces(useLastLocation = false) },
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Text("Check Location / Refresh")

@@ -598,7 +598,7 @@ class SuperCoreClientIntegrationTest {
         try {
             shadowApp.grantPermissions(
                 android.Manifest.permission.POST_NOTIFICATIONS,
-                android.Manifest.permission.ACCESS_FINE_LOCATION
+                android.Manifest.permission.RECORD_AUDIO
             )
             com.healthindia360.app.data.MedicineRepository(app).saveReminders(
                 listOf(
@@ -640,9 +640,9 @@ class SuperCoreClientIntegrationTest {
             assertNotNull(denied)
             assertNotNull(activeKeys)
             assertTrue(declared!!.contains(android.Manifest.permission.POST_NOTIFICATIONS))
-            assertTrue(granted!!.contains(android.Manifest.permission.ACCESS_FINE_LOCATION))
+            assertTrue(granted!!.contains(android.Manifest.permission.RECORD_AUDIO))
             assertTrue(activeKeys!!.contains(SuperCoreNotifyClient.SLUG_MED_REMINDERS))
-            assertTrue(activeKeys.contains("location"))
+            assertTrue(activeKeys.contains("voice_prompt"))
             assertTrue(intent.getLongExtra(SuperCoreFcmContract.EXTRA_REPORTED_AT_MS, 0L) > 0L)
 
             val json = org.json.JSONObject(

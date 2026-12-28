@@ -6,6 +6,9 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -61,8 +64,16 @@ class MainActivityLaunchTest {
         composeRule.onNodeWithTag("seven_day_report_card").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("command_thumb_toolbar").assertIsDisplayed()
 
+        // Verify Edit Layout mode enters cleanly, shows Reset/Done, and exits cleanly
+        composeRule.onNodeWithTag("home_layout_edit_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("home_layout_reset_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_layout_done_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("home_layout_edit_button").assertIsDisplayed()
+
         // 7-Day Report Card opens breakdown sheet
-        composeRule.onNodeWithTag("seven_day_report_card").performScrollTo().performClick()
+        composeRule.onNodeWithTag("seven_day_report_card").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("seven_day_breakdown_sheet").assertIsDisplayed()
         composeRule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
@@ -99,18 +110,28 @@ class MainActivityLaunchTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("top_back_to_command").performClick()
 
-        // 4. Navigate to AI Insights via M3 NavigationBar & check Readiness Snapshot Table parity
+        // 4. Navigate to AI Insights via M3 NavigationBar & check Your Activity Table + clean composer
         composeRule.onNodeWithTag("thumb_action_ai").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("insights_hero_card").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("insights_refresh_ai_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("insights_readiness_table_button").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("insights_readiness_table_button")
+            .assertIsDisplayed()
+            .assertTextEquals("Your Activity Table")
+            .performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("insights_readiness_table_sheet").assertIsDisplayed()
+        composeRule.onNode(
+            hasText("Your Activity Table") and hasAnyAncestor(hasTestTag("insights_readiness_table_sheet"))
+        ).assertIsDisplayed()
         composeRule.onNodeWithTag("insights_table_total_score").assertIsDisplayed()
         composeRule.onNodeWithText("Close").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("insights_chip_doses").assertDoesNotExist()
+        composeRule.onNodeWithTag("insights_chip_bills").assertDoesNotExist()
+        composeRule.onNodeWithTag("insights_chip_sleep").assertDoesNotExist()
+        composeRule.onNodeWithTag("insights_chip_checks").assertDoesNotExist()
         composeRule.onNodeWithTag("gemini_coach_input").assertIsDisplayed()
         composeRule.onNodeWithTag("gemini_coach_send_button").assertIsDisplayed()
         composeRule.onNodeWithTag("nav_tab_home").assertIsDisplayed()
@@ -132,17 +153,25 @@ class MainActivityLaunchTest {
         composeRule.onNodeWithTag("apps_tile_home").performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        // 5. Open Account & System sheet and verify Sync, Backup, Health tiles, clean status & Haptics toggle
+        // 5. Open Account & System sheet and verify Sync, Data, Health tiles, clean status, Data sheet & Haptics toggle
         composeRule.onNodeWithTag("top_open_cloud_sync").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("account_tile_sync").assertIsDisplayed()
-        composeRule.onNodeWithTag("account_tile_backup").assertIsDisplayed()
+        composeRule.onNodeWithTag("account_tile_data").assertIsDisplayed()
         composeRule.onNodeWithTag("account_tile_health").assertIsDisplayed()
         composeRule.onNodeWithTag("account_sync_status_text")
             .performScrollTo()
             .assertIsDisplayed()
             .assertTextEquals("Local only")
         composeRule.onNodeWithTag("account_toggle_haptics").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("account_tile_data").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("data_action_sheet").assertIsDisplayed()
+        composeRule.onNodeWithText("Export data").assertIsDisplayed()
+        composeRule.onNodeWithText("Import data").assertIsDisplayed()
+        composeRule.onNodeWithTag("data_sheet_close_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("data_action_sheet").assertDoesNotExist()
     }
 
     @Test

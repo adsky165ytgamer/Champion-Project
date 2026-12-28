@@ -158,7 +158,7 @@ object MedicineReminders {
         val baseRoute = "${app.packageName}://open/reminders/${reminder.id}"
         val tag = reminderNotificationTag(reminder.id)
         val displayTime = formatTime12h(reminder.time)
-        val relayed = SuperCoreNotifyClient.post(
+        val relayResult = SuperCoreNotifyClient.postWithOutcome(
             context = app,
             title = "${reminder.medicineName} · $displayTime",
             body = reminder.dosage,
@@ -176,7 +176,11 @@ object MedicineReminders {
                 SuperCoreNotifyClient.ActionButton("Snooze 15m", "$baseRoute/snooze")
             )
         )
-        if (relayed) return
+        when (relayResult) {
+            SuperCoreNotifyClient.NotificationRelayResult.Relayed,
+            is SuperCoreNotifyClient.NotificationRelayResult.PolicyBlocked -> return
+            is SuperCoreNotifyClient.NotificationRelayResult.FallbackAllowed -> Unit
+        }
 
         val id = notificationId(reminder.id)
         val markTakenIntent = PendingIntent.getBroadcast(

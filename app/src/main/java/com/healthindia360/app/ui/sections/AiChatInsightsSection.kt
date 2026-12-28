@@ -1,10 +1,12 @@
 package com.healthindia360.app.ui.sections
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -19,41 +21,43 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -87,27 +91,32 @@ import com.healthindia360.app.ui.theme.semanticColors
 import com.projectdown.stack.adaptive.AdaptiveUiSpec
 import com.projectdown.stack.adaptive.DownEdgeToEdgePolicy.downSingleImeComposerPadding
 import com.projectdown.stack.adaptive.DownEdgeToEdgePolicy.downSingleSheetPadding
+import com.projectdown.stack.ui.DownAuroraProgressBar
+import com.projectdown.stack.ui.auroraMeshBackground
+import com.projectdown.stack.ui.downIdleCardColor
 import java.text.NumberFormat
 import java.util.Locale
 
 /**
  * Authoritative clinical AI Insights Section:
  * - Visible `Doses` / `Active` / `Bills` quick summary tiles
- * - Structured **Readiness Snapshot Table** sheet backed by the exact same `ReadinessResult` & `DailyWellnessSnapshot`
- * - Confined `imePadding()` on the bottom composer container so headers and action pills stay intact
- * - Separated **Clear Chat** vs **Refresh AI** + explicit **Retry Gemini** on error
+ * - Structured **Your Activity Table** sheet backed by `ReadinessResult` & `DailyWellnessSnapshot`
+ * - Slim capsule composer with hold-to-speak voice input and single-owner IME padding
+ * - Optional integrated bottom navigation pill docked seamlessly under the composer
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun AiChatInsightsSection(
     vm: InsightsViewModel,
     medicineState: MedicineUiState,
-    @Suppress("UNUSED_PARAMETER") adaptiveSpec: AdaptiveUiSpec,
+    adaptiveSpec: AdaptiveUiSpec,
     onNavigateToFitness: (Int) -> Unit,
-    floatingBarClearance: Dp = 0.dp
+    floatingBarClearance: Dp = 0.dp,
+    integratedNavBar: (@Composable () -> Unit)? = null
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val colors = MaterialTheme.colorScheme
+    val semantics = MaterialTheme.semanticColors
     val view = LocalView.current
     val hapticsEnabled = LocalHapticsEnabled.current
 
@@ -115,16 +124,33 @@ fun AiChatInsightsSection(
     var expandSummary by rememberSaveable { mutableStateOf(false) }
     var showReadinessTableSheet by rememberSaveable { mutableStateOf(false) }
 
-    val isAiActive = state.isGeminiInsightsLoading ||
+    val voiceState = rememberVoicePromptState { captured ->
+        val cleaned = captured.trim()
+        if (cleaned.isNotEmpty()) {
+            promptInput = cleaned
+        }
+    }
+
+    val isRefreshing = state.isRefreshing || state.isGeminiInsightsLoading
+    val isAiActive = isRefreshing ||
         state.coachState is GeminiCoachUiState.Loading ||
         state.coachState is GeminiCoachUiState.Streaming
 
-    val quickChips = listOf(
-        "Doses" to "Review my medication schedule today (${medicineState.takenTodayCount}/${medicineState.reminders.size} taken, ${medicineState.activeReminderCount} active) and suggest practical adherence tips.",
-        "Bills" to "Summarize my recent medical bills totaling ₹${String.format(Locale.US, "%.0f", medicineState.totalBillsInr)} across ${medicineState.bills.size} saved entries and ways to track recurring costs.",
-        "Sleep" to "Analyze my sleep consistency (${state.snapshot.sleepConsistencyLabel}, ${state.snapshot.sleepRoundedHalfHours} hr vs ${state.snapshot.sleepGoalHours} hr goal) and give one wind-down tip for tonight.",
-        "Checks" to "Based on my readiness score (${state.readinessResult.score}/100), steps (${state.snapshot.stepsTotal}), water (${state.snapshot.waterTotalMl} ml), and sleep, what should I focus on next today?"
-    )
+    var wasRefreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(isRefreshing) {
+        if (wasRefreshing && !isRefreshing) {
+            if (state.geminiError != null) {
+                HealthHaptics.reject(view, hapticsEnabled)
+            } else {
+                HealthHaptics.confirm(view, hapticsEnabled)
+            }
+        }
+        wasRefreshing = isRefreshing
+    }
+
+    DisposableEffect(vm) {
+        onDispose { vm.cancelInFlightRefresh() }
+    }
 
     Column(
         modifier = Modifier
@@ -143,10 +169,16 @@ fun AiChatInsightsSection(
             ScreenAuraHeader(
                 title = "Insights",
                 actionLabel = "Refresh AI",
+                actionRefreshingLabel = "Refreshing…",
                 actionAccent = colors.onTertiaryContainer,
                 actionContainer = colors.tertiaryContainer,
                 actionIconVector = Icons.Filled.Refresh,
                 actionTestTag = "insights_refresh_ai_button",
+                actionRefreshing = isRefreshing,
+                auroraAccentA = colors.tertiary,
+                auroraAccentB = colors.primary,
+                auroraAccentC = semantics.info,
+                animationBudget = adaptiveSpec.animationBudget,
                 onActionClick = { vm.forceRefresh() }
             )
 
@@ -171,13 +203,19 @@ fun AiChatInsightsSection(
                 )
             }
 
-            // Focal summary & readiness card + structured Readiness Table trigger
+            // Focal summary & readiness card with vibrant aurora mesh + structured Readiness Table trigger
+            val readinessRatio = (state.readinessResult.score / 100f).coerceIn(0f, 1f)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(colors.surfaceContainer)
-                    .border(1.dp, colors.outlineVariant, RoundedCornerShape(20.dp))
+                    .auroraMeshBackground(
+                        accentA = colors.tertiary,
+                        accentB = colors.primary,
+                        accentC = semantics.info,
+                        shape = RoundedCornerShape(24.dp),
+                        active = true,
+                        intensity = if (readinessRatio > 0f) 0.90f else 0.55f
+                    )
                     .animateContentSize()
                     .padding(HealthSpacing.Lg)
                     .testTag("insights_hero_card"),
@@ -235,6 +273,15 @@ fun AiChatInsightsSection(
                         )
                     }
                 }
+
+                DownAuroraProgressBar(
+                    progress = readinessRatio,
+                    accentA = colors.primary,
+                    accentB = colors.tertiary,
+                    accentC = semantics.info,
+                    height = 8.dp,
+                    modifier = Modifier.fillMaxWidth()
+                )
 
                 if (isAiActive) {
                     Row(
@@ -353,9 +400,8 @@ fun AiChatInsightsSection(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
+                        .clip(RoundedCornerShape(24.dp))
                         .background(colors.surfaceContainer)
-                        .border(1.dp, colors.outlineVariant, RoundedCornerShape(20.dp))
                         .padding(HealthSpacing.Lg),
                     verticalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
                 ) {
@@ -406,83 +452,111 @@ fun AiChatInsightsSection(
             Spacer(modifier = Modifier.height(HealthSpacing.Xs))
         }
 
-        // Bottom composer with single-owner IME + floating pill clearance
-        Surface(
-            color = colors.surfaceContainerLow,
-            shadowElevation = 4.dp,
-            modifier = Modifier.fillMaxWidth()
+        // Single-owner bottom footer: slim capsule composer + optional integrated navigation pill
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(colors.surfaceContainerLowest)
+                .downSingleImeComposerPadding(
+                    if (integratedNavBar != null) 0.dp else floatingBarClearance
+                )
+                .padding(top = HealthSpacing.Xs, bottom = HealthSpacing.Xs),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(HealthSpacing.Xs)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, colors.outlineVariant)
-                    .downSingleImeComposerPadding(floatingBarClearance)
-                    .padding(horizontal = HealthSpacing.Lg, vertical = HealthSpacing.Sm),
-                verticalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
-                ) {
-                    quickChips.forEach { (chipLabel, fullPrompt) ->
-                        AssistChip(
-                            onClick = {
-                                HealthHaptics.selectionTick(view, hapticsEnabled)
-                                vm.askCoach(fullPrompt)
-                            },
-                            label = { Text(chipLabel, maxLines = 1) },
-                            modifier = Modifier
-                                .heightIn(min = HealthSpacing.TouchTarget)
-                                .testTag("insights_chip_${chipLabel.lowercase()}")
-                        )
-                    }
+            AnimatedVisibility(visible = voiceState.isListening || voiceState.statusMessage != null) {
+                val isListeningNow = voiceState.isListening
+                val statusText = when {
+                    isListeningNow && voiceState.livePartialText.isNotBlank() -> voiceState.livePartialText
+                    isListeningNow -> stringResource(R.string.insights_voice_listening)
+                    else -> voiceState.statusMessage.orEmpty()
                 }
-
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 860.dp)
-                        .align(Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
-                ) {
-                    OutlinedTextField(
-                        value = promptInput,
-                        onValueChange = { promptInput = it },
-                        placeholder = { Text("Ask about doses, sleep, or bills") },
-                        maxLines = 3,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("gemini_coach_input")
-                    )
-                    FilledIconButton(
-                        onClick = {
-                            val trimmed = promptInput.trim()
-                            if (trimmed.isNotEmpty()) {
-                                HealthHaptics.confirm(view, hapticsEnabled)
-                                promptInput = ""
-                                vm.askCoach(trimmed)
-                            }
-                        },
-                        shape = MaterialShapes.Cookie9Sided.toShape(),
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = if (promptInput.isNotBlank()) colors.primary else colors.surfaceContainerHigh,
-                            contentColor = if (promptInput.isNotBlank()) colors.onPrimary else colors.onSurfaceVariant
-                        ),
-                        modifier = Modifier
-                            .size(HealthSpacing.TouchTarget)
-                            .testTag("gemini_coach_send_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Send,
-                            contentDescription = "Send prompt"
+                        .padding(horizontal = HealthSpacing.Lg)
+                        .clip(CircleShape)
+                        .background(
+                            if (isListeningNow) colors.tertiaryContainer else colors.surfaceContainerHigh
                         )
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                        .testTag("insights_voice_status_banner"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = statusText,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (isListeningNow) colors.onTertiaryContainer else colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (!isListeningNow && voiceState.statusMessage != null) {
+                        TextButton(
+                            onClick = { voiceState.clearStatusMessage() },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                        ) {
+                            Text("OK", style = MaterialTheme.typography.labelSmall)
+                        }
                     }
                 }
             }
+
+            IntegratedComposerBar(
+                promptInput = promptInput,
+                isListening = voiceState.isListening,
+                onPromptChange = { promptInput = it },
+                onSendClick = {
+                    val trimmed = promptInput.trim()
+                    if (trimmed.isNotEmpty()) {
+                        HealthHaptics.confirm(view, hapticsEnabled)
+                        promptInput = ""
+                        vm.askCoach(trimmed)
+                    }
+                },
+                onVoiceStart = {
+                    if (voiceState.beginHoldToSpeak()) {
+                        HealthHaptics.longPress(view, hapticsEnabled)
+                    }
+                },
+                onVoiceStop = {
+                    val wasListening = voiceState.isListening
+                    voiceState.finishHoldToSpeak()
+                    if (wasListening) {
+                        HealthHaptics.confirm(view, hapticsEnabled)
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 860.dp)
+                    .padding(horizontal = HealthSpacing.Lg)
+            )
+
+            integratedNavBar?.invoke()
         }
+    }
+
+    if (voiceState.showRationaleDialog) {
+        AlertDialog(
+            onDismissRequest = { voiceState.dismissRationale() },
+            title = { Text(stringResource(R.string.insights_voice_rationale_title)) },
+            text = { Text(stringResource(R.string.insights_voice_rationale_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = { voiceState.confirmRationaleAndRequest() },
+                    modifier = Modifier.testTag("insights_voice_allow_button")
+                ) {
+                    Text(stringResource(R.string.insights_voice_allow_button))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { voiceState.dismissRationale() }) {
+                    Text("Not now")
+                }
+            }
+        )
     }
 
     if (showReadinessTableSheet) {
@@ -492,6 +566,135 @@ fun AiChatInsightsSection(
             medicineState = medicineState,
             onDismiss = { showReadinessTableSheet = false }
         )
+    }
+}
+
+@Composable
+private fun IntegratedComposerBar(
+    promptInput: String,
+    isListening: Boolean,
+    onPromptChange: (String) -> Unit,
+    onSendClick: () -> Unit,
+    onVoiceStart: () -> Unit,
+    onVoiceStop: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = MaterialTheme.colorScheme
+    val hasText = promptInput.isNotBlank()
+
+    Row(
+        modifier = modifier
+            .heightIn(min = 52.dp)
+            .clip(CircleShape)
+            .background(
+                if (isListening) colors.tertiaryContainer.copy(alpha = 0.45f)
+                else colors.surfaceContainerHigh
+            )
+            .border(
+                width = 1.dp,
+                color = if (isListening) colors.tertiary else colors.outlineVariant.copy(alpha = 0.35f),
+                shape = CircleShape
+            )
+            .padding(start = 18.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
+    ) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .padding(vertical = 8.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            if (promptInput.isEmpty()) {
+                Text(
+                    text = if (isListening) {
+                        stringResource(R.string.insights_voice_listening)
+                    } else {
+                        "Ask about doses, sleep, or bills"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            BasicTextField(
+                value = promptInput,
+                onValueChange = onPromptChange,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
+                cursorBrush = SolidColor(colors.primary),
+                maxLines = 3,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("gemini_coach_input")
+            )
+        }
+
+        val actionBg = when {
+            isListening -> colors.tertiary
+            hasText -> colors.primary
+            else -> colors.secondaryContainer
+        }
+        val actionTint = when {
+            isListening -> colors.onTertiary
+            hasText -> colors.onPrimary
+            else -> colors.onSecondaryContainer
+        }
+
+        val currentSend by androidx.compose.runtime.rememberUpdatedState(onSendClick)
+        val currentVoiceStart by androidx.compose.runtime.rememberUpdatedState(onVoiceStart)
+        val currentVoiceStop by androidx.compose.runtime.rememberUpdatedState(onVoiceStop)
+        val currentHasText by androidx.compose.runtime.rememberUpdatedState(hasText)
+
+        Box(
+            modifier = Modifier
+                .size(HealthSpacing.TouchTarget)
+                .clip(CircleShape)
+                .background(actionBg)
+                .pointerInput(Unit) {
+                    var longPressTriggered = false
+                    detectTapGestures(
+                        onTap = {
+                            if (currentHasText) {
+                                currentSend()
+                            }
+                        },
+                        onLongPress = {
+                            longPressTriggered = true
+                            currentVoiceStart()
+                        },
+                        onPress = {
+                            longPressTriggered = false
+                            try {
+                                tryAwaitRelease()
+                            } finally {
+                                if (longPressTriggered) {
+                                    longPressTriggered = false
+                                    currentVoiceStop()
+                                }
+                            }
+                        }
+                    )
+                }
+                .testTag("gemini_coach_send_button"),
+            contentAlignment = Alignment.Center
+        ) {
+            if (hasText && !isListening) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Send,
+                    contentDescription = "Send prompt (hold for voice)",
+                    tint = actionTint,
+                    modifier = Modifier.size(20.dp)
+                )
+            } else {
+                Icon(
+                    painter = painterResource(R.drawable.ic_mic),
+                    contentDescription = "Hold to speak",
+                    tint = actionTint,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
     }
 }
 
@@ -532,7 +735,7 @@ private fun ReadinessSnapshotTableSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Readiness snapshot table",
+                        text = stringResource(R.string.insights_activity_table_title),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = colors.onSurface
@@ -734,9 +937,8 @@ private fun ContextStatTile(
     val colors = MaterialTheme.colorScheme
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(colors.surfaceContainer)
-            .border(1.dp, colors.outlineVariant, RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(16.dp))
+            .background(downIdleCardColor())
             .padding(horizontal = HealthSpacing.Md, vertical = HealthSpacing.Sm),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
@@ -766,9 +968,8 @@ private fun RecommendationCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(20.dp))
             .background(colors.surfaceContainer)
-            .border(1.dp, colors.outlineVariant, RoundedCornerShape(16.dp))
             .expressivePress(role = Role.Button, onClick = onAction)
             .padding(HealthSpacing.Lg)
             .testTag("insight_rec_${rec.id}"),
@@ -820,9 +1021,8 @@ private fun ChatBubble(message: CoachMessage) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(if (isUser) colors.primaryContainer else colors.surfaceContainerLow)
-            .border(1.dp, colors.outlineVariant, RoundedCornerShape(14.dp))
             .padding(HealthSpacing.Md),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {

@@ -5,21 +5,13 @@
     <!-- Network access for Firebase AI Logic (Gemini API) & App Check -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <uses-permission android:name="com.supercore.service.package.permission.BIND_CORE" />
-
-    <!-- Gated hardware step-counter hook (sensor honesty: manual entry stays primary) -->
-    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
 
     <!-- Optional sleep/medicine reminders (user opt-in; Android 13+ asks at the moment the switch is turned on) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
-    <!-- Optional location for Nearby Pharmacies (cleanly falls back to sample list if denied) -->
-    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-
-    <!-- Step sensor is optional: the app works with manual entry on devices without it -->
-    <uses-feature android:name="android.hardware.sensor.stepcounter" android:required="false" />
+    <!-- Optional voice prompt input (asked only with rationale on long-press mic) -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <!-- Android 11+ package visibility for SuperCore bidirectional calls & optional AICore -->
     <queries>
@@ -30,6 +22,14 @@
         <intent>
             <action android:name="com.supercore.app.ACTION_SIGN_IN" />
         </intent>
+        <intent>
+            <action android:name="com.supercore.app.ACTION_OPEN_SHARE_SHEET" />
+        </intent>
+        <intent>
+            <action android:name="com.supercore.app.ACTION_OPEN_SHARE_SHEET" />
+            <data android:mimeType="*/*" />
+        </intent>
+        <provider android:authorities="com.supercore.app.access.status" />
         <intent>
             <action android:name="com.supercore.app.ACTION_DECLARE_APP_CHANNELS" />
         </intent>
@@ -53,6 +53,9 @@
         </intent>
         <intent>
             <action android:name="com.supercore.app.ACTION_RELAY_FCM_DATA" />
+        </intent>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
         </intent>
     </queries>
 
@@ -79,6 +82,16 @@
             <meta-data
                 android:name="com.projectdown.stack.core.DownStackInitializer"
                 android:value="androidx.startup" />
+        </provider>
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/supercore_share_paths" />
         </provider>
 
         <!-- Daily sleep reminders + re-arming after reboot -->

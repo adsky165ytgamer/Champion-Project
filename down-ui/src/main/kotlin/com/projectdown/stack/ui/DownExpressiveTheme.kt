@@ -117,7 +117,8 @@ fun DownExpressiveTheme(
 
     CompositionLocalProvider(
         LocalDownSemanticColors provides semantics,
-        LocalHapticsEnabled provides hapticsEnabled
+        LocalHapticsEnabled provides hapticsEnabled,
+        LocalDownIsDarkTheme provides darkTheme
     ) {
         MaterialExpressiveTheme(
             colorScheme = colorScheme,

@@ -69,6 +69,12 @@ object SuperCoreNotifyClient {
     private val JWT_REGEX = Regex("eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]*)?")
     private val BEARER_REGEX = Regex("(?i)\\bBearer\\s+[A-Za-z0-9._~+/-]+=*")
 
+    sealed interface NotificationRelayResult {
+        data object Relayed : NotificationRelayResult
+        data class PolicyBlocked(val decision: AccessDecision) : NotificationRelayResult
+        data class FallbackAllowed(val reason: String) : NotificationRelayResult
+    }
+
     enum class Shape {
         STANDARD,
         EXPANDED_TEXT,
@@ -292,10 +298,73 @@ object SuperCoreNotifyClient {
         progressCurrent: Int = -1,
         progressMax: Int = 100,
         progressIndeterminate: Boolean = false
-    ): Boolean {
+    ): Boolean = postWithOutcome(
+        context = context,
+        title = title,
+        body = body,
+        channelSlug = channelSlug,
+        shape = shape,
+        subtext = subtext,
+        routeUri = routeUri,
+        tag = tag,
+        collapseKey = collapseKey,
+        messageId = messageId,
+        groupKey = groupKey,
+        priority = priority,
+        ongoing = ongoing,
+        actions = actions,
+        lines = lines,
+        progressCurrent = progressCurrent,
+        progressMax = progressMax,
+        progressIndeterminate = progressIndeterminate
+    ) is NotificationRelayResult.Relayed
+
+    fun postWithOutcome(
+        context: Context,
+        title: String,
+        body: String,
+        channelSlug: String = SLUG_APPOINTMENTS,
+        shape: Shape = Shape.STANDARD,
+        subtext: String? = null,
+        routeUri: String? = null,
+        tag: String? = null,
+        collapseKey: String? = null,
+        messageId: String? = null,
+        groupKey: String? = null,
+        priority: String = "default",
+        ongoing: Boolean = false,
+        actions: List<ActionButton> = emptyList(),
+        lines: List<String> = emptyList(),
+        progressCurrent: Int = -1,
+        progressMax: Int = 100,
+        progressIndeterminate: Boolean = false
+    ): NotificationRelayResult {
         if (!isHubAvailable(context)) {
             Log.d(TAG, "SuperCore Notification Hub unavailable or untrusted; caller may fall back locally.")
-            return false
+            return NotificationRelayResult.FallbackAllowed("SuperCore Notification Hub unavailable.")
+        }
+
+        if (SuperCoreDataBridge.isAccessProviderPresent(context)) {
+            val access = SuperCoreDataBridge.checkAccess(
+                context = context,
+                capability = AccessCapability.NOTIFICATION_RELAY,
+                trustEvaluator = { ctx ->
+                    if (trustChecker(ctx)) SuperCoreTrustResult.Trusted else SuperCoreTrustGuard.evaluateTrust(ctx)
+                }
+            )
+            if (access.status.isHardStop) {
+                Log.w(
+                    TAG,
+                    "Notification relay blocked by access status=${access.status.name} " +
+                        "layer=${access.deniedLayer ?: "none"}."
+                )
+                return NotificationRelayResult.PolicyBlocked(access)
+            }
+            if (!access.status.isAllowed) {
+                return NotificationRelayResult.FallbackAllowed(
+                    access.message ?: "SuperCore notification access unavailable."
+                )
+            }
         }
 
         val sanitizedSlug = sanitizeChannelSlug(channelSlug)
@@ -364,7 +433,11 @@ object SuperCoreNotifyClient {
             }
         }
 
-        return sendProtectedBroadcast(context, intent)
+        return if (sendProtectedBroadcast(context, intent)) {
+            NotificationRelayResult.Relayed
+        } else {
+            NotificationRelayResult.FallbackAllowed("Failed to dispatch protected notification broadcast.")
+        }
     }
 
     fun cancelByTag(context: Context, tag: String): Boolean {
@@ -461,17 +534,8 @@ object SuperCoreNotifyClient {
             }
             if (medRemindersActive) add(SLUG_MED_REMINDERS)
             if (sleepRemindersActive) add(SLUG_SLEEP_REMINDERS)
-            if (ContextCompat.checkSelfPermission(app, Manifest.permission.ACTIVITY_RECOGNITION) ==
-                PackageManager.PERMISSION_GRANTED
-            ) {
-                add("activity_recognition")
-            }
-            if (ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_FINE_LOCATION) ==
-                PackageManager.PERMISSION_GRANTED ||
-                ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_COARSE_LOCATION) ==
-                PackageManager.PERMISSION_GRANTED
-            ) {
-                add("location")
+            if (Manifest.permission.RECORD_AUDIO in granted) {
+                add("voice_prompt")
             }
             if (Manifest.permission.INTERNET in granted) {
                 add("cloud_sync")
@@ -490,6 +554,23 @@ object SuperCoreNotifyClient {
 
     fun syncPermissionSnapshot(context: Context): Boolean {
         if (!isHubAvailable(context)) return false
+        if (SuperCoreDataBridge.isAccessProviderPresent(context)) {
+            val access = SuperCoreDataBridge.checkAccess(
+                context = context,
+                capability = AccessCapability.PERMISSION_SYNC,
+                trustEvaluator = { ctx ->
+                    if (trustChecker(ctx)) SuperCoreTrustResult.Trusted else SuperCoreTrustGuard.evaluateTrust(ctx)
+                }
+            )
+            if (!access.status.isAllowed) {
+                Log.w(
+                    TAG,
+                    "Permission snapshot sync skipped due to access status=${access.status.name} " +
+                        "layer=${access.deniedLayer ?: "none"}."
+                )
+                return false
+            }
+        }
         val snapshot = collectPermissionSnapshot(context)
         val intent = Intent(ACTION_SYNC_PERMISSION_SNAPSHOT).apply {
             putExtra(SuperCoreFcmContract.EXTRA_PAYLOAD_VERSION, SuperCoreContract.PAYLOAD_VERSION)

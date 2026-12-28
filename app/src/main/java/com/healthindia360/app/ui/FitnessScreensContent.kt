@@ -1,11 +1,5 @@
 package com.healthindia360.app.ui
 
-import android.Manifest
-import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -30,6 +25,7 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -39,11 +35,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,16 +49,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.core.app.ActivityCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.healthindia360.app.data.SleepRepository
 import com.healthindia360.app.data.StridePreset
 import com.healthindia360.app.data.TimeUtil
 import com.healthindia360.app.data.WalkType
-import com.healthindia360.app.sensor.StepSensorController
+import com.healthindia360.app.supercore.BrokerUiState
+import com.healthindia360.app.supercore.PhysicalActivityType
+import com.healthindia360.app.supercore.SuperCoreBrokerClient
+import com.healthindia360.app.supercore.SuperCoreErrorAction
 import com.healthindia360.app.ui.components.AmountPresets
 import com.healthindia360.app.ui.components.EmptyState
 import com.healthindia360.app.ui.components.EntryRow
@@ -352,38 +344,8 @@ fun StepsScreenContent(
     var showStrideDialog by remember { mutableStateOf(false) }
     var customStride by remember { mutableStateOf(state.stride.strideMeters.toString()) }
 
-    val sensorController = remember(context) {
-        val sleepRepo = SleepRepository(context.applicationContext)
-        StepSensorController(
-            context = context,
-            onSteps = { delta -> viewModel.addSensorSteps(delta) },
-            quietWindow = { sleepRepo.quietWindow() }
-        )
-    }
-    val sensorStatus by sensorController.status.collectAsStateWithLifecycle()
-    var askedPermission by rememberSaveable { mutableStateOf(false) }
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        askedPermission = true
-        com.healthindia360.app.supercore.SuperCoreNotifyClient.syncPermissionSnapshot(context)
-        if (granted) sensorController.start()
-    }
-
-    DisposableEffect(context) {
-        val owner = context as? LifecycleOwner
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_START -> sensorController.start()
-                Lifecycle.Event.ON_STOP -> sensorController.stop()
-                else -> Unit
-            }
-        }
-        owner?.lifecycle?.addObserver(observer)
-        onDispose {
-            owner?.lifecycle?.removeObserver(observer)
-            sensorController.stop()
-        }
+    LaunchedEffect(Unit) {
+        viewModel.refreshDeviceActivity()
     }
 
     Column(
@@ -490,54 +452,154 @@ fun StepsScreenContent(
                     modifier = Modifier.height(48.dp)
                 )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Step sensor", style = MaterialTheme.typography.labelLarge)
-                        Text(
-                            when (sensorStatus) {
-                                StepSensorController.Status.ACTIVE_UNVERIFIED ->
-                                    "Active · unverified (manual entry is primary)"
-                                StepSensorController.Status.PERMISSION_DENIED ->
-                                    "Permission not granted"
-                                StepSensorController.Status.UNAVAILABLE ->
-                                    "Sensor unavailable on this device"
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                when (val activityState = state.deviceActivityState) {
+                    is BrokerUiState.Loading -> {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("steps_activity_loading"),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Text(
+                                "Checking device activity via SuperCore...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
-                    OutlinedButton(
-                        onClick = {
-                            val activity = context as? android.app.Activity
-                            val blocked = askedPermission && activity != null &&
-                                !ActivityCompat.shouldShowRequestPermissionRationale(
-                                    activity, Manifest.permission.ACTIVITY_RECOGNITION
-                                )
-                            if (blocked) {
-                                context.startActivity(
-                                    Intent(
-                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                        Uri.fromParts("package", context.packageName, null)
+
+                    is BrokerUiState.Success -> {
+                        val overview = activityState.data
+                        val status = overview.status
+                        val snapshot = overview.snapshot
+                        val activityLabel = when (snapshot?.activityType) {
+                            PhysicalActivityType.WALKING -> "Walking"
+                            PhysicalActivityType.STILL -> "Still"
+                            else -> "Unknown"
+                        }
+                        val stepText = if (snapshot?.stepCountAvailable == true) {
+                            "${snapshot.stepCount} sensor steps reported"
+                        } else {
+                            "Step counter unavailable"
+                        }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("steps_activity_success_card"),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "Device Activity (SuperCore)",
+                                        style = MaterialTheme.typography.labelLarge
                                     )
+                                    Text(
+                                        "State: $activityLabel · $stepText",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        if (status.sensorAvailable) {
+                                            if (status.active) "Sensor active via SuperCore"
+                                            else "Sensor available · waiting for motion"
+                                        } else {
+                                            "Hardware activity sensor unavailable"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { viewModel.refreshDeviceActivity() },
+                                    enabled = !state.isRefreshingDeviceActivity,
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("steps_refresh_activity_button")
+                                ) {
+                                    Text("Refresh")
+                                }
+                            }
+                            if (snapshot != null && snapshot.stepCountAvailable && snapshot.stepCount > 0L) {
+                                FilledTonalButton(
+                                    onClick = {
+                                        HealthHaptics.confirm(view, hapticsEnabled)
+                                        viewModel.addSensorSteps(snapshot.stepCount.toInt())
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("steps_sync_snapshot_button")
+                                ) {
+                                    Text("Log ${snapshot.stepCount} SuperCore Steps")
+                                }
+                            }
+                        }
+                    }
+
+                    is BrokerUiState.Error -> {
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("steps_activity_error_card"),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer
+                            ),
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    "Device Activity (SuperCore)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
                                 )
-                            } else {
-                                permissionLauncher.launch(Manifest.permission.ACTIVITY_RECOGNITION)
+                                Text(
+                                    activityState.message,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { viewModel.refreshDeviceActivity() },
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("steps_refresh_activity_button")
+                                    ) {
+                                        Text("Retry")
+                                    }
+                                    if (activityState.action == SuperCoreErrorAction.OPEN_SUPERCORE_SETTINGS ||
+                                        activityState.action == SuperCoreErrorAction.OPEN_SUPERCORE_PERMISSIONS
+                                    ) {
+                                        FilledTonalButton(
+                                            onClick = {
+                                                SuperCoreBrokerClient.openSuperCoreManageIntent(context)
+                                            },
+                                            modifier = Modifier
+                                                .height(48.dp)
+                                                .testTag("steps_open_supercore_button")
+                                        ) {
+                                            Text("Open SuperCore")
+                                        }
+                                    }
+                                }
                             }
-                        },
-                        enabled = sensorStatus == StepSensorController.Status.PERMISSION_DENIED,
-                        modifier = Modifier.height(48.dp)
-                    ) {
-                        Text(
-                            when (sensorStatus) {
-                                StepSensorController.Status.ACTIVE_UNVERIFIED -> "On"
-                                StepSensorController.Status.UNAVAILABLE -> "N/A"
-                                else -> "Enable"
-                            }
-                        )
+                        }
                     }
                 }
             }

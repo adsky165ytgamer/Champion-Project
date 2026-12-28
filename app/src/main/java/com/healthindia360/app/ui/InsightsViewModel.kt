@@ -70,7 +70,9 @@ data class InsightsUiState(
     val geminiSummary: String = "",
     val geminiError: String? = null,
     val coachState: GeminiCoachUiState = GeminiCoachUiState.Idle,
-    val coachMessages: List<CoachMessage> = emptyList()
+    val coachMessages: List<CoachMessage> = emptyList(),
+    val coachMode: com.healthindia360.app.ai.CoachModelMode = com.healthindia360.app.ai.CoachModelMode.SMART,
+    val attachedCoachBitmap: android.graphics.Bitmap? = null
 ) {
     companion object {
         fun emptySnapshot(): DailyWellnessSnapshot = DailyWellnessSnapshot(
@@ -122,6 +124,7 @@ class InsightsViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun forceRefresh() {
+        if (_state.value.isRefreshing || _state.value.isGeminiInsightsLoading) return
         refreshJob?.cancel()
         refreshJob = viewModelScope.launch {
             withContext(Dispatchers.IO) {
@@ -139,14 +142,39 @@ class InsightsViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun askCoach(rawQuestion: String) {
-        val question = rawQuestion.trim()
-        if (question.isBlank()) return
+    fun cancelInFlightRefresh() {
+        refreshJob?.cancel()
+        refreshJob = null
+        _state.update {
+            it.copy(
+                isRefreshing = false,
+                isGeminiInsightsLoading = false
+            )
+        }
+    }
 
+    fun setCoachMode(mode: com.healthindia360.app.ai.CoachModelMode) {
+        _state.update { it.copy(coachMode = mode) }
+    }
+
+    fun setAttachedCoachBitmap(bitmap: android.graphics.Bitmap?) {
+        _state.update { it.copy(attachedCoachBitmap = bitmap) }
+    }
+
+    fun clearAttachedCoachBitmap() {
+        _state.update { it.copy(attachedCoachBitmap = null) }
+    }
+
+    fun askCoach(rawQuestion: String, bitmap: android.graphics.Bitmap? = _state.value.attachedCoachBitmap) {
+        val question = rawQuestion.trim()
+        if (question.isBlank() && bitmap == null) return
+
+        val promptText = question.ifBlank { "Please analyze this attached image for my health and wellness." }
         coachJob?.cancel()
         coachJob = viewModelScope.launch {
             val currentSnapshot = _state.value.snapshot
             val currentReport = _state.value.report
+            val currentMode = _state.value.coachMode
             val historySnapshot = _state.value.coachMessages.map { msg ->
                 content(msg.role) { text(msg.text) }
             }
@@ -157,7 +185,7 @@ class InsightsViewModel(app: Application) : AndroidViewModel(app) {
                 active to taken
             }
 
-            _state.update { it.copy(coachState = GeminiCoachUiState.Loading) }
+            _state.update { it.copy(coachState = GeminiCoachUiState.Loading, attachedCoachBitmap = null) }
             try {
                 val reply = geminiCoach.streamCoachReply(
                     snapshot = currentSnapshot,
@@ -165,7 +193,9 @@ class InsightsViewModel(app: Application) : AndroidViewModel(app) {
                     activeRemindersCount = activeReminders,
                     takenTodayCount = takenToday,
                     history = historySnapshot,
-                    userQuestion = question,
+                    userQuestion = promptText,
+                    mode = currentMode,
+                    attachedBitmap = bitmap,
                     onPartialReply = { partial ->
                         _state.update { it.copy(coachState = GeminiCoachUiState.Streaming(partial)) }
                     }
@@ -173,7 +203,7 @@ class InsightsViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { current ->
                     current.copy(
                         coachMessages = current.coachMessages +
-                            CoachMessage(role = "user", text = question) +
+                            CoachMessage(role = "user", text = promptText) +
                             CoachMessage(role = "model", text = reply),
                         coachState = GeminiCoachUiState.Success(reply)
                     )

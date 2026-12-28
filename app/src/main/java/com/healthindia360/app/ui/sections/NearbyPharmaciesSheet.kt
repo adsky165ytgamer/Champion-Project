@@ -1,10 +1,7 @@
 package com.healthindia360.app.ui.sections
 
-import android.Manifest
 import android.content.Intent
 import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -23,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
@@ -51,7 +49,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.healthindia360.app.data.NearbyPharmacy
-import com.healthindia360.app.data.NearbyPharmacyService
+import com.healthindia360.app.supercore.BrokerUiState
+import com.healthindia360.app.supercore.SuperCoreBrokerClient
+import com.healthindia360.app.supercore.SuperCoreErrorAction
 import com.healthindia360.app.ui.MedicineUiState
 import com.healthindia360.app.ui.MedicineViewModel
 import com.healthindia360.app.ui.theme.HealthHaptics
@@ -63,9 +63,19 @@ import com.healthindia360.app.ui.theme.semanticColors
 import com.projectdown.stack.adaptive.DownEdgeToEdgePolicy.downSingleSheetPadding
 import java.util.Locale
 
+private val CarePlaceCategories = listOf(
+    "pharmacy" to "Pharmacy",
+    "hospital" to "Hospital",
+    "clinic" to "Clinic",
+    "doctor" to "Doctor",
+    "healthcare" to "Healthcare",
+    "all" to "All"
+)
+
 /**
- * Nearby Pharmacies sheet backed by real GPS/Network location, Geocoder locality,
- * OpenStreetMap Overpass API results sorted by Haversine distance, and single-owner sheet insets.
+ * Nearby Healthcare & Address Lookup sheet powered exclusively by SuperCore
+ * (`Supercore_location_access`: status, fresh/last location, forward/reverse geocode, and nearby places),
+ * with explicit `Loading`, `Success`, and `Error` states and zero client-side location permissions.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -79,16 +89,9 @@ fun NearbyPharmaciesSheet(
     val hapticsEnabled = LocalHapticsEnabled.current
     val colors = MaterialTheme.colorScheme
 
-    val locationLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        com.healthindia360.app.supercore.SuperCoreNotifyClient.syncPermissionSnapshot(context)
-        vm.refreshNearbyLocation(permissionGranted = granted)
-    }
-
     LaunchedEffect(Unit) {
-        if (NearbyPharmacyService.hasLocationPermission(context) && !state.isLivePharmacyList) {
-            vm.refreshNearbyLocation(permissionGranted = true)
+        if (!state.isLivePharmacyList) {
+            vm.refreshNearbyPlaces(useLastLocation = false)
         }
     }
 
@@ -122,7 +125,7 @@ fun NearbyPharmaciesSheet(
             verticalArrangement = Arrangement.spacedBy(HealthSpacing.Md)
         ) {
             Text(
-                text = "Nearby pharmacies",
+                text = "Nearby healthcare",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 color = colors.onSurface
@@ -155,12 +158,33 @@ fun NearbyPharmaciesSheet(
                 }
             }
 
-            if (state.isLoadingPharmacies) {
+            if (state.isLoadingPharmacies || state.nearbyPlacesState is BrokerUiState.Loading) {
                 LinearWavyProgressIndicator(
                     color = colors.primary,
                     trackColor = colors.surfaceContainerHighest,
                     modifier = Modifier.fillMaxWidth()
                 )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Xs)
+            ) {
+                CarePlaceCategories.forEach { (key, label) ->
+                    FilterChip(
+                        selected = state.selectedPlaceCategory == key,
+                        onClick = {
+                            HealthHaptics.selectionTick(view, hapticsEnabled)
+                            vm.selectPlaceCategory(key)
+                        },
+                        label = { Text(label) },
+                        modifier = Modifier
+                            .heightIn(min = HealthSpacing.TouchTarget)
+                            .testTag("place_category_$key")
+                    )
+                }
             }
 
             Row(
@@ -170,11 +194,7 @@ fun NearbyPharmaciesSheet(
                 OutlinedButton(
                     onClick = {
                         HealthHaptics.selectionTick(view, hapticsEnabled)
-                        if (NearbyPharmacyService.hasLocationPermission(context)) {
-                            vm.refreshNearbyLocation(permissionGranted = true)
-                        } else {
-                            locationLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
-                        }
+                        vm.refreshNearbyPlaces(useLastLocation = false)
                     },
                     enabled = !state.isLoadingPharmacies,
                     modifier = Modifier
@@ -182,13 +202,30 @@ fun NearbyPharmaciesSheet(
                         .heightIn(min = HealthSpacing.TouchTarget)
                         .testTag("pharmacy_use_location_button")
                 ) {
-                    Text(if (state.isLivePharmacyList) "Refresh location" else "Use location", maxLines = 1)
+                    Text(if (state.isLivePharmacyList) "Refresh" else "Locate", maxLines = 1)
                 }
                 OutlinedButton(
                     onClick = {
                         HealthHaptics.selectionTick(view, hapticsEnabled)
-                        val geoIntent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=pharmacy+near+me"))
-                        val osmIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.openstreetmap.org/search?query=pharmacy"))
+                        vm.refreshNearbyPlaces(useLastLocation = true)
+                    },
+                    enabled = !state.isLoadingPharmacies,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = HealthSpacing.TouchTarget)
+                        .testTag("pharmacy_use_last_button")
+                ) {
+                    Text("Last known", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = {
+                        HealthHaptics.selectionTick(view, hapticsEnabled)
+                        val q = Uri.encode("${state.selectedPlaceCategory} near me")
+                        val geoIntent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$q"))
+                        val osmIntent = Intent(
+                            Intent.ACTION_VIEW,
+                            Uri.parse("https://www.openstreetmap.org/search?query=$q")
+                        )
                         runCatching { context.startActivity(geoIntent) }
                             .onFailure { runCatching { context.startActivity(osmIntent) } }
                     },
@@ -197,7 +234,7 @@ fun NearbyPharmaciesSheet(
                         .heightIn(min = HealthSpacing.TouchTarget)
                         .testTag("pharmacy_open_maps_button")
                 ) {
-                    Text("Open Maps", maxLines = 1)
+                    Text("Maps", maxLines = 1)
                 }
             }
 
@@ -207,68 +244,243 @@ fun NearbyPharmaciesSheet(
                 horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
             ) {
                 OutlinedTextField(
-                    value = state.pharmacyQuery,
-                    onValueChange = vm::updatePharmacyQuery,
-                    placeholder = { Text("Search name, area, service") },
-                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                    value = state.addressLookupQuery,
+                    onValueChange = vm::updateAddressLookupQuery,
+                    placeholder = { Text("Enter area, city, or PIN code") },
                     singleLine = true,
                     modifier = Modifier
                         .weight(1f)
-                        .testTag("pharmacy_search_input")
+                        .testTag("geocode_query_input")
                 )
-                FilterChip(
-                    selected = state.only24Hours,
+                Button(
                     onClick = {
-                        HealthHaptics.toggle(view, hapticsEnabled, !state.only24Hours)
-                        vm.toggleOnly24Hours()
+                        HealthHaptics.selectionTick(view, hapticsEnabled)
+                        vm.lookupAddressQuery()
                     },
-                    label = { Text("24x7") },
+                    enabled = state.addressLookupQuery.isNotBlank() && !state.isLoadingPharmacies,
                     modifier = Modifier
                         .heightIn(min = HealthSpacing.TouchTarget)
-                        .testTag("pharmacy_24x7_filter")
-                )
+                        .testTag("geocode_lookup_button")
+                ) {
+                    Text("Lookup")
+                }
             }
 
-            if (filtered.isEmpty()) {
-                Text(
-                    text = if (state.pharmacies.isEmpty() && state.isLivePharmacyList) {
-                        "No OpenStreetMap pharmacies found in this radius. Try Open Maps for wider search."
-                    } else {
-                        "No pharmacies match your current filter."
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = HealthSpacing.Lg)
-                )
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(HealthSpacing.Md)) {
-                    filtered.forEach { ph ->
-                        PharmacyDetailCard(
-                            pharmacy = ph,
-                            onDial = { phone ->
-                                runCatching {
-                                    context.startActivity(
-                                        Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone"))
+            when (val geo = state.geocodeState) {
+                is BrokerUiState.Success -> {
+                    val primary = geo.data.primary
+                    if (primary != null) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = colors.secondaryContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("geocode_result_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = HealthSpacing.Md, vertical = HealthSpacing.Sm),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = primary.shortLabel(),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.onSecondaryContainer
+                                )
+                                if (primary.addressLine.isNotBlank()) {
+                                    Text(
+                                        text = primary.addressLine,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.onSecondaryContainer
                                     )
                                 }
-                            },
-                            onDirections = { target ->
-                                val hasCoords = target.latitude != 0.0 || target.longitude != 0.0
-                                val label = Uri.encode("${target.name} ${target.address}")
-                                val geoUri = if (hasCoords) {
-                                    Uri.parse("geo:${target.latitude},${target.longitude}?q=${target.latitude},${target.longitude}($label)")
-                                } else {
-                                    Uri.parse("geo:0,0?q=$label")
+                                val coordText = if (primary.latitude != null && primary.longitude != null) {
+                                    String.format(Locale.US, "%.4f, %.4f", primary.latitude, primary.longitude)
+                                } else null
+                                val meta = listOfNotNull(primary.postalCode, primary.countryName, coordText)
+                                    .joinToString(" · ")
+                                if (meta.isNotBlank()) {
+                                    Text(
+                                        text = meta,
+                                        style = TabularMonoStyle,
+                                        color = colors.onSecondaryContainer.copy(alpha = 0.85f)
+                                    )
                                 }
-                                val osmUri = if (hasCoords) {
-                                    Uri.parse("https://www.openstreetmap.org/?mlat=${target.latitude}&mlon=${target.longitude}#map=17/${target.latitude}/${target.longitude}")
-                                } else {
-                                    Uri.parse("https://www.openstreetmap.org/search?query=$label")
-                                }
-                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, geoUri)) }
-                                    .onFailure { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, osmUri)) } }
                             }
+                        }
+                    }
+                }
+                is BrokerUiState.Error -> {
+                    Text(
+                        text = geo.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.error
+                    )
+                }
+                BrokerUiState.Loading, null -> Unit
+            }
+
+            when (val placesState = state.nearbyPlacesState) {
+                is BrokerUiState.Loading -> {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = colors.surfaceContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Fetching nearby ${state.selectedPlaceCategory} places through SuperCore…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.onSurfaceVariant,
+                            modifier = Modifier.padding(HealthSpacing.Lg)
                         )
+                    }
+                }
+
+                is BrokerUiState.Error -> {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = colors.errorContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("pharmacy_broker_error_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(HealthSpacing.Lg),
+                            verticalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
+                        ) {
+                            Text(
+                                text = placesState.code.wireCode,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.onErrorContainer
+                            )
+                            Text(
+                                text = placesState.message,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.onErrorContainer
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
+                            ) {
+                                when (placesState.action) {
+                                    SuperCoreErrorAction.OPEN_SUPERCORE_SETTINGS,
+                                    SuperCoreErrorAction.OPEN_SUPERCORE_PERMISSIONS -> {
+                                        Button(
+                                            onClick = {
+                                                SuperCoreBrokerClient.openSuperCoreManageIntent(context)
+                                            },
+                                            modifier = Modifier.heightIn(min = HealthSpacing.TouchTarget)
+                                        ) {
+                                            Text("Open SuperCore")
+                                        }
+                                        OutlinedButton(
+                                            onClick = { vm.refreshNearbyPlaces(useLastLocation = false) },
+                                            modifier = Modifier.heightIn(min = HealthSpacing.TouchTarget)
+                                        ) {
+                                            Text("Retry")
+                                        }
+                                    }
+                                    SuperCoreErrorAction.RETRY_OR_USE_LAST -> {
+                                        Button(
+                                            onClick = { vm.refreshNearbyPlaces(useLastLocation = true) },
+                                            modifier = Modifier.heightIn(min = HealthSpacing.TouchTarget)
+                                        ) {
+                                            Text("Use last location")
+                                        }
+                                        OutlinedButton(
+                                            onClick = { vm.refreshNearbyPlaces(useLastLocation = false) },
+                                            modifier = Modifier.heightIn(min = HealthSpacing.TouchTarget)
+                                        ) {
+                                            Text("Retry")
+                                        }
+                                    }
+                                    SuperCoreErrorAction.RETRY -> {
+                                        Button(
+                                            onClick = { vm.refreshNearbyPlaces(useLastLocation = false) },
+                                            modifier = Modifier.heightIn(min = HealthSpacing.TouchTarget)
+                                        ) {
+                                            Text("Retry")
+                                        }
+                                    }
+                                    SuperCoreErrorAction.NONE -> Unit
+                                }
+                            }
+                        }
+                    }
+                }
+
+                is BrokerUiState.Success -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
+                    ) {
+                        OutlinedTextField(
+                            value = state.pharmacyQuery,
+                            onValueChange = vm::updatePharmacyQuery,
+                            placeholder = { Text("Filter results by name or street") },
+                            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("pharmacy_search_input")
+                        )
+                        FilterChip(
+                            selected = state.only24Hours,
+                            onClick = {
+                                HealthHaptics.toggle(view, hapticsEnabled, !state.only24Hours)
+                                vm.toggleOnly24Hours()
+                            },
+                            label = { Text("24x7") },
+                            modifier = Modifier
+                                .heightIn(min = HealthSpacing.TouchTarget)
+                                .testTag("pharmacy_24x7_filter")
+                        )
+                    }
+
+                    if (filtered.isEmpty()) {
+                        Text(
+                            text = if (state.pharmacies.isEmpty()) {
+                                "No ${state.selectedPlaceCategory} places returned in this radius. Try another category, address lookup, or Open Maps."
+                            } else {
+                                "No places match your current filter."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = HealthSpacing.Lg)
+                        )
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(HealthSpacing.Md)) {
+                            filtered.forEach { ph ->
+                                PharmacyDetailCard(
+                                    pharmacy = ph,
+                                    onDial = { phone ->
+                                        runCatching {
+                                            context.startActivity(
+                                                Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone"))
+                                            )
+                                        }
+                                    },
+                                    onDirections = { target ->
+                                        val hasCoords = target.latitude != 0.0 || target.longitude != 0.0
+                                        val label = Uri.encode("${target.name} ${target.address}")
+                                        val geoUri = if (hasCoords) {
+                                            Uri.parse("geo:${target.latitude},${target.longitude}?q=${target.latitude},${target.longitude}($label)")
+                                        } else {
+                                            Uri.parse("geo:0,0?q=$label")
+                                        }
+                                        val osmUri = if (hasCoords) {
+                                            Uri.parse("https://www.openstreetmap.org/?mlat=${target.latitude}&mlon=${target.longitude}#map=17/${target.latitude}/${target.longitude}")
+                                        } else {
+                                            Uri.parse("https://www.openstreetmap.org/search?query=$label")
+                                        }
+                                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, geoUri)) }
+                                            .onFailure { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, osmUri)) } }
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
             }

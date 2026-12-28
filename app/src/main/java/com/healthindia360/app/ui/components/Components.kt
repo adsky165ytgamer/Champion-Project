@@ -27,6 +27,9 @@ import androidx.compose.ui.unit.sp
 import com.healthindia360.app.data.WaterEntry
 import com.healthindia360.app.ui.theme.HeroShape
 import com.healthindia360.app.ui.theme.HeroShapeAlt
+import com.healthindia360.app.ui.theme.semanticColors
+import com.projectdown.stack.ui.DownAuroraProgressBar
+import com.projectdown.stack.ui.auroraMeshBackground
 
 /** Large asymmetric hero card for Today's Total Intake. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -44,13 +47,9 @@ fun HeroIntakeCard(
         animationSpec = androidx.compose.animation.core.spring(stiffness = 200f, dampingRatio = 0.55f)
     )
 
-    val gradient = Brush.linearGradient(
-        listOf(
-            MaterialTheme.colorScheme.primaryContainer,
-            MaterialTheme.colorScheme.tertiaryContainer,
-            MaterialTheme.colorScheme.primaryContainer
-        )
-    )
+    val colors = MaterialTheme.colorScheme
+    val semantics = MaterialTheme.semanticColors
+    val fraction = (progress / 100f).coerceIn(0f, 1f)
 
     Card(
         colors = CardDefaults.cardColors(containerColor = Color.Transparent),
@@ -63,11 +62,13 @@ fun HeroIntakeCard(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(gradient, HeroShape)
-                .border(
-                    width = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                    shape = HeroShape
+                .auroraMeshBackground(
+                    accentA = semantics.info,
+                    accentB = colors.primary,
+                    accentC = colors.tertiary,
+                    shape = HeroShape,
+                    active = true,
+                    intensity = if (fraction > 0f) 0.90f else 0.55f
                 )
                 .clickable {}
         ) {
@@ -81,14 +82,14 @@ fun HeroIntakeCard(
                     Icon(
                         Icons.Filled.DateRange,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        tint = semantics.info,
                         modifier = Modifier.size(24.dp)
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
                         "Today's Total Intake",
                         style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                        color = colors.onSurfaceVariant
                     )
                 }
 
@@ -96,20 +97,20 @@ fun HeroIntakeCard(
                     Text(
                         "$totalMl ml",
                         style = MaterialTheme.typography.displayLarge.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                        color = colors.onSurface
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             "$glasses glasses",
                             style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                            color = colors.onSurfaceVariant
                         )
                         if (goalReached) {
                             Spacer(Modifier.width(8.dp))
                             Icon(
                                 Icons.Filled.Check,
                                 contentDescription = "Goal reached",
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                tint = semantics.positive,
                                 modifier = Modifier
                                     .size(20.dp)
                                     .scale(expand.value)
@@ -118,21 +119,19 @@ fun HeroIntakeCard(
                     }
                 }
 
-                LinearProgressIndicator(
-                    progress = { (progress / 100f).coerceIn(0f, 1f) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(10.dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.2f)),
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    trackColor = Color.Transparent
+                DownAuroraProgressBar(
+                    progress = fraction,
+                    accentA = semantics.info,
+                    accentB = colors.primary,
+                    accentC = semantics.positive,
+                    height = 10.dp,
+                    modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
                     "Goal: $goalMl ml · $progress%",
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                    color = colors.onSurfaceVariant
                 )
             }
         }

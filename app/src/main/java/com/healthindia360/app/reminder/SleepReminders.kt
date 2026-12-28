@@ -100,7 +100,7 @@ object SleepReminders {
         val app = context.applicationContext
         val routeUri = "${app.packageName}://open/sleep"
         val tag = notificationTag(id)
-        val relayed = SuperCoreNotifyClient.post(
+        val relayResult = SuperCoreNotifyClient.postWithOutcome(
             context = app,
             title = title,
             body = text,
@@ -113,7 +113,11 @@ object SleepReminders {
             groupKey = SuperCoreNotifyClient.SLUG_SLEEP_REMINDERS,
             priority = "default"
         )
-        if (relayed) return
+        when (relayResult) {
+            SuperCoreNotifyClient.NotificationRelayResult.Relayed,
+            is SuperCoreNotifyClient.NotificationRelayResult.PolicyBlocked -> return
+            is SuperCoreNotifyClient.NotificationRelayResult.FallbackAllowed -> Unit
+        }
 
         SuperCoreNotifyClient.postLocalFallback(
             context = app,

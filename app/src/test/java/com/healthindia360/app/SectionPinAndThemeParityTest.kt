@@ -10,8 +10,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -22,10 +27,19 @@ import com.healthindia360.app.ui.navigation.rememberSectionPinRegistry
 import com.healthindia360.app.ui.navigation.sectionPinAnchor
 import com.healthindia360.app.ui.navigation.sectionPinContainer
 import com.healthindia360.app.ui.theme.ExpressiveHealthTheme
+import com.healthindia360.app.ui.theme.LocalIsDarkTheme
 import com.healthindia360.app.ui.theme.semanticColors
 import com.projectdown.stack.optimizer.AnimationBudget
+import com.projectdown.stack.ui.DarkAuroraParams
+import com.projectdown.stack.ui.DownAuroraProgressBar
 import com.projectdown.stack.ui.DownClinicalDarkColorScheme
 import com.projectdown.stack.ui.DownClinicalLightColorScheme
+import com.projectdown.stack.ui.LightAuroraParams
+import com.projectdown.stack.ui.auroraMeshBackground
+import com.projectdown.stack.ui.downAuroraBaseColor
+import com.projectdown.stack.ui.downIdleCardColor
+import com.projectdown.stack.ui.expressiveMeshGradient
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -118,5 +132,84 @@ class SectionPinAndThemeParityTest {
         budget = AnimationBudget.NONE
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("dynamic_section_pin_overlay", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun auroraMeshPolarityAndProgressStatesStayAccessible() {
+        assertTrue(DarkAuroraParams.bloomPrimaryAlpha > LightAuroraParams.bloomPrimaryAlpha)
+        assertTrue(LightAuroraParams.linearAlpha in 0.08f..0.25f)
+        assertTrue(DarkAuroraParams.linearAlpha in 0.14f..0.35f)
+        assertTrue(LightAuroraParams.bloomPrimaryAlpha in 0.15f..0.35f)
+        assertTrue(DarkAuroraParams.bloomPrimaryAlpha in 0.20f..0.45f)
+
+        var darkMode by mutableStateOf(false)
+        var progress by mutableStateOf(0f)
+        var capturedIsDark = true
+        var lightIdleLuminance = 0f
+        var lightBaseLuminance = 0f
+        var darkIdleLuminance = 0f
+
+        composeRule.setContent {
+            ExpressiveHealthTheme(darkTheme = darkMode, dynamicColor = false) {
+                val colors = MaterialTheme.colorScheme
+                capturedIsDark = LocalIsDarkTheme.current
+                val idleColor = downIdleCardColor()
+                val baseColor = downAuroraBaseColor()
+                if (!darkMode) {
+                    lightIdleLuminance = idleColor.luminance()
+                    lightBaseLuminance = baseColor.luminance()
+                } else {
+                    darkIdleLuminance = idleColor.luminance()
+                }
+                val brush = expressiveMeshGradient(
+                    isDark = capturedIsDark,
+                    accentA = colors.primary,
+                    accentB = colors.tertiary,
+                    accentC = colors.secondary
+                )
+                assertTrue(brush is androidx.compose.ui.graphics.Brush)
+
+                Column {
+                    Box(
+                        modifier = Modifier
+                            .size(120.dp)
+                            .auroraMeshBackground(
+                                accentA = colors.primary,
+                                accentB = colors.tertiary,
+                                accentC = colors.secondary,
+                                active = progress > 0f,
+                                animationBudget = AnimationBudget.NONE
+                            )
+                            .testTag("aurora_test_card")
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    DownAuroraProgressBar(
+                        progress = progress,
+                        accentA = colors.primary,
+                        accentB = colors.tertiary,
+                        animationBudget = AnimationBudget.NONE,
+                        modifier = Modifier.testTag("aurora_test_progress")
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        assertEquals(false, capturedIsDark)
+        assertTrue("Light idle surface should stay airy and bright", lightIdleLuminance > 0.8f)
+        assertTrue("Light aurora base should sit at or above idle surface", lightBaseLuminance >= lightIdleLuminance)
+        composeRule.onNodeWithTag("aurora_test_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("aurora_test_progress").assertIsDisplayed()
+        val idleRange = composeRule.onNodeWithTag("aurora_test_progress")
+            .fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo]
+        assertEquals(ProgressBarRangeInfo(0f, 0f..1f), idleRange)
+
+        darkMode = true
+        progress = 0.65f
+        composeRule.waitForIdle()
+        assertEquals(true, capturedIsDark)
+        assertTrue("Dark idle surface should remain deep slate", darkIdleLuminance < 0.08f)
+        val activeRange = composeRule.onNodeWithTag("aurora_test_progress")
+            .fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo]
+        assertEquals(0.65f, activeRange.current, 0.001f)
     }
 }

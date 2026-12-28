@@ -1,7 +1,5 @@
 package com.healthindia360.app.ui.sections
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -64,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.healthindia360.app.supercore.AuthSyncState
 import com.healthindia360.app.supercore.BrokerDiagnostic
+import com.healthindia360.app.supercore.SuperCoreDataHostState
 import com.healthindia360.app.sync.SyncMenuUiState
 import com.healthindia360.app.sync.SyncStatus
 import com.healthindia360.app.ui.theme.HealthHaptics
@@ -98,7 +97,7 @@ fun AccountSystemSheet(
     onClearCloudCopyClick: () -> Unit,
     onSignOutClick: () -> Unit,
     onResetMedicineDataClick: () -> Unit,
-    onExportBackupJson: () -> String,
+    dataHostState: SuperCoreDataHostState,
     onAutoSyncToggle: (Boolean) -> Unit,
     onWifiOnlyToggle: (Boolean) -> Unit,
     onFcmNudgeToggle: (Boolean) -> Unit,
@@ -108,38 +107,13 @@ fun AccountSystemSheet(
     onOpenHealthHub: () -> Unit
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val coroutineScope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
     val semantics = MaterialTheme.semanticColors
 
-    var backupStatus by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmClearCloud by rememberSaveable { mutableStateOf(false) }
     var confirmSignOut by rememberSaveable { mutableStateOf(false) }
     var confirmResetLocal by rememberSaveable { mutableStateOf(false) }
-
-    val backupLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/json")
-    ) { uri ->
-        if (uri == null) {
-            backupStatus = "Backup canceled."
-            return@rememberLauncherForActivityResult
-        }
-        scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val json = onExportBackupJson()
-                    context.contentResolver.openOutputStream(uri)?.use { stream ->
-                        stream.write(json.toByteArray(Charsets.UTF_8))
-                    } ?: error("Unable to open destination file.")
-                }
-            }
-            backupStatus = if (result.isSuccess) {
-                "Local JSON backup saved."
-            } else {
-                "Backup failed: ${result.exceptionOrNull()?.localizedMessage ?: "error"}"
-            }
-        }
-    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -299,7 +273,7 @@ fun AccountSystemSheet(
                 }
             }
 
-            // 3 Quick Action Tiles: Sync / Backup / Health (guaranteed container/onContainer contrast)
+            // 3 Quick Action Tiles: Sync / Data / Health (guaranteed container/onContainer contrast)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
@@ -318,13 +292,13 @@ fun AccountSystemSheet(
                 )
                 QuickSheetTile(
                     icon = Icons.Outlined.CheckCircle,
-                    label = "Backup",
+                    label = "Data",
                     onContainer = semantics.onPositiveContainer,
                     container = semantics.positiveContainer,
-                    onClick = { backupLauncher.launch("healthindia360-backup.json") },
+                    onClick = { dataHostState.openSheet() },
                     modifier = Modifier
                         .weight(1f)
-                        .testTag("account_tile_backup")
+                        .testTag("account_tile_data")
                 )
                 QuickSheetTile(
                     icon = Icons.Filled.Favorite,
@@ -341,12 +315,12 @@ fun AccountSystemSheet(
                 )
             }
 
-            if (backupStatus != null) {
+            if (dataHostState.statusMessage != null) {
                 Text(
-                    text = backupStatus.orEmpty(),
+                    text = dataHostState.statusMessage.orEmpty(),
                     style = MaterialTheme.typography.bodySmall,
-                    color = semantics.positive,
-                    modifier = Modifier.testTag("account_backup_status")
+                    color = if (dataHostState.isErrorStatus) colors.error else semantics.positive,
+                    modifier = Modifier.testTag("account_data_status")
                 )
             }
 
@@ -372,6 +346,7 @@ fun AccountSystemSheet(
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = HealthSpacing.TouchTarget)
+                            .testTag("account_switch_button")
                     ) {
                         Text("Switch account")
                     }
@@ -491,12 +466,20 @@ fun AccountSystemSheet(
                 }
                 OutlinedButton(
                     onClick = {
-                        val declared = com.healthindia360.app.supercore.SuperCoreNotifyClient.declareAppChannels(context)
-                        val synced = com.healthindia360.app.supercore.SuperCoreNotifyClient.syncPermissionSnapshot(context)
-                        backupStatus = if (declared || synced) {
-                            "SuperCore channels & permissions synced."
-                        } else {
-                            "SuperCore Hub not active on this device."
+                        coroutineScope.launch {
+                            val (declared, synced) = withContext(Dispatchers.IO) {
+                                val d = com.healthindia360.app.supercore.SuperCoreNotifyClient.declareAppChannels(context)
+                                val s = com.healthindia360.app.supercore.SuperCoreNotifyClient.syncPermissionSnapshot(context)
+                                d to s
+                            }
+                            dataHostState.setStatus(
+                                message = if (declared || synced) {
+                                    "SuperCore channels & permissions synced."
+                                } else {
+                                    "SuperCore Hub not active on this device."
+                                },
+                                isError = false
+                            )
                         }
                     },
                     shapes = ButtonDefaults.shapes(),

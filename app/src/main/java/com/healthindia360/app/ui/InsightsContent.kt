@@ -1,5 +1,7 @@
 package com.healthindia360.app.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -22,7 +24,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -41,6 +45,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -264,7 +269,22 @@ fun InsightsContent(
                 }
             }
 
-            // Interactive Multi-Turn Gemini Wellness Coach
+            // Interactive Multi-Turn Gemini Wellness Coach with Modes, Multimodal Attachments & Structured Tables
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val imagePickerLauncher = rememberLauncherForActivityResult(
+                androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()
+            ) { uri ->
+                if (uri != null) {
+                    val bitmap = runCatching {
+                        val stream = context.contentResolver.openInputStream(uri)
+                        android.graphics.BitmapFactory.decodeStream(stream)
+                    }.getOrNull()
+                    if (bitmap != null) {
+                        vm.setAttachedCoachBitmap(bitmap)
+                    }
+                }
+            }
+
             Card(
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
@@ -290,12 +310,12 @@ fun InsightsContent(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                "Ask Gemini Health Coach",
+                                "Gemini Health Coach Pro",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                "Grounded in your water, steps, workout, sleep & medication routine",
+                                "Intelligent multi-turn guidance with mode switching & photo input",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -308,6 +328,26 @@ fun InsightsContent(
                                 Text("Clear")
                             }
                         }
+                    }
+
+                    // Mode Selector Row (Standard vs Smart)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        androidx.compose.material3.FilterChip(
+                            selected = state.coachMode == com.healthindia360.app.ai.CoachModelMode.STANDARD,
+                            onClick = { vm.setCoachMode(com.healthindia360.app.ai.CoachModelMode.STANDARD) },
+                            label = { Text("Standard Mode (Fast)") },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        )
+                        androidx.compose.material3.FilterChip(
+                            selected = state.coachMode == com.healthindia360.app.ai.CoachModelMode.SMART,
+                            onClick = { vm.setCoachMode(com.healthindia360.app.ai.CoachModelMode.SMART) },
+                            label = { Text("Smart Mode (Deep)") },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        )
                     }
 
                     FlowRow(
@@ -350,10 +390,10 @@ fun InsightsContent(
                                 ) {
                                     Column(
                                         modifier = Modifier.padding(12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Text(
-                                            if (isUser) "You" else "Gemini Coach",
+                                            if (isUser) "You" else "Gemini Coach (${if (state.coachMode == com.healthindia360.app.ai.CoachModelMode.SMART) "Smart" else "Standard"})",
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.SemiBold,
                                             color = if (isUser) {
@@ -362,15 +402,7 @@ fun InsightsContent(
                                                 MaterialTheme.colorScheme.primary
                                             }
                                         )
-                                        Text(
-                                            msg.text,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = if (isUser) {
-                                                MaterialTheme.colorScheme.onPrimaryContainer
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurface
-                                            }
-                                        )
+                                        StructuredMessageText(text = msg.text, isUser = isUser)
                                     }
                                 }
                             }
@@ -384,7 +416,7 @@ fun InsightsContent(
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                                 Text(
-                                    "Gemini Coach is analyzing your metrics...",
+                                    "Gemini Coach is analyzing your health metrics...",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -398,7 +430,7 @@ fun InsightsContent(
                             ) {
                                 Column(
                                     modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Text(
                                         "Gemini Coach",
@@ -406,11 +438,7 @@ fun InsightsContent(
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.primary
                                     )
-                                    Text(
-                                        coach.text,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
+                                    StructuredMessageText(text = coach.text, isUser = false)
                                 }
                             }
                         }
@@ -432,15 +460,70 @@ fun InsightsContent(
                         }
                     }
 
+                    // Attached image preview if present
+                    if (state.attachedCoachBitmap != null) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    androidx.compose.foundation.Image(
+                                        bitmap = state.attachedCoachBitmap!!.asImageBitmap(),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(48.dp)
+                                    )
+                                    Text(
+                                        "Photo attached for analysis",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                                androidx.compose.material3.IconButton(
+                                    onClick = { vm.clearAttachedCoachBitmap() }
+                                ) {
+                                    Icon(
+                                        androidx.compose.material.icons.Icons.Filled.Close,
+                                        contentDescription = "Remove attached photo"
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        androidx.compose.material3.IconButton(
+                            onClick = {
+                                imagePickerLauncher.launch(
+                                    androidx.activity.result.PickVisualMediaRequest(
+                                        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly
+                                    )
+                                )
+                            },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.Star,
+                                contentDescription = "Attach photo or report",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
                         OutlinedTextField(
                             value = coachPromptInput,
                             onValueChange = { coachPromptInput = it },
-                            label = { Text("Ask about hydration, steps, sleep...") },
+                            label = { Text("Ask about health, labs, sleep, diet...") },
                             singleLine = false,
                             maxLines = 3,
                             modifier = Modifier
@@ -450,12 +533,12 @@ fun InsightsContent(
                         FilledTonalButton(
                             onClick = {
                                 val text = coachPromptInput.trim()
-                                if (text.isNotEmpty()) {
+                                if (text.isNotEmpty() || state.attachedCoachBitmap != null) {
                                     coachPromptInput = ""
                                     vm.askCoach(text)
                                 }
                             },
-                            enabled = coachPromptInput.isNotBlank() &&
+                            enabled = (coachPromptInput.isNotBlank() || state.attachedCoachBitmap != null) &&
                                 state.coachState !is GeminiCoachUiState.Loading,
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
@@ -497,6 +580,85 @@ fun InsightsContent(
             }
 
             Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable
+fun StructuredMessageText(text: String, isUser: Boolean) {
+    val lines = text.lines()
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        var inTable = false
+        val tableRows = mutableListOf<List<String>>()
+
+        lines.forEach { rawLine ->
+            val line = rawLine.trim()
+            if (line.startsWith("|") && line.endsWith("|")) {
+                inTable = true
+                val cells = line.split("|").map { it.trim() }.filter { it.isNotEmpty() }
+                if (cells.isNotEmpty() && !cells.all { it.contains("---") }) {
+                    tableRows.add(cells)
+                }
+            } else {
+                if (inTable && tableRows.isNotEmpty()) {
+                    TableCard(rows = tableRows, isUser = isUser)
+                    tableRows.clear()
+                    inTable = false
+                }
+                if (line.isNotEmpty()) {
+                    val formatted = when {
+                        line.startsWith("### ") -> line.removePrefix("### ").trim()
+                        line.startsWith("## ") -> line.removePrefix("## ").trim()
+                        line.startsWith("# ") -> line.removePrefix("# ").trim()
+                        line.startsWith("* ") || line.startsWith("- ") -> "• " + line.substring(2).trim()
+                        else -> line
+                    }
+                    val isHeading = line.startsWith("#")
+                    Text(
+                        text = formatted,
+                        style = if (isHeading) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (isHeading || line.startsWith("*") || line.startsWith("-")) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (isUser) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        }
+                    )
+                }
+            }
+        }
+        if (inTable && tableRows.isNotEmpty()) {
+            TableCard(rows = tableRows, isUser = isUser)
+        }
+    }
+}
+
+@Composable
+fun TableCard(rows: List<List<String>>, isUser: Boolean) {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = if (isUser) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer
+        ),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+    ) {
+        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            rows.forEachIndexed { idx, row ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    row.forEach { cell ->
+                        Text(
+                            text = cell,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = if (idx == 0) FontWeight.Bold else FontWeight.Normal,
+                            color = if (isUser) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f).padding(horizontal = 4.dp)
+                        )
+                    }
+                }
+            }
         }
     }
 }

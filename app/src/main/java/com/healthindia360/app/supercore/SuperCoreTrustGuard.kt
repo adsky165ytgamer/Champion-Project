@@ -171,6 +171,44 @@ object SuperCoreTrustGuard {
     fun isSuperCoreTrusted(context: Context): Boolean =
         isTrustedSuperCoreInstalled(context)
 
+    /**
+     * Reads the currently installed HealthIndia360 APK's signing SHA-256 digest (colon-separated hex)
+     * so trust/pin mismatches against SuperCore's `CallerIdentityVerifier` surface an actionable diagnostic.
+     */
+    fun callerSigningSha256(context: Context): String? {
+        val pm = context.packageManager ?: return null
+        val pkg = context.packageName
+        return runCatching {
+            val digest = MessageDigest.getInstance("SHA-256")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val info = pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES)
+                val signingInfo = info.signingInfo
+                val sig = signingInfo?.apkContentsSigners?.firstOrNull()
+                    ?: signingInfo?.signingCertificateHistory?.firstOrNull()
+                    ?: @Suppress("DEPRECATION") info.signatures?.firstOrNull()
+                sig?.let { bytesToColonHex(digest.digest(it.toByteArray())) }
+            } else {
+                @Suppress("DEPRECATION")
+                val info = pm.getPackageInfo(pkg, PackageManager.GET_SIGNATURES)
+                @Suppress("DEPRECATION")
+                val sig = info.signatures?.firstOrNull()
+                sig?.let { bytesToColonHex(digest.digest(it.toByteArray())) }
+            }
+        }.getOrNull()
+    }
+
+    fun callerPinMismatchDiagnostic(context: Context, extraError: String? = null): String {
+        val callerSha = callerSigningSha256(context)
+        val reasonCode = extraError?.takeIf { it.isNotBlank() } ?: SuperCoreContract.ERROR_UNAUTHORIZED_CALLER
+        return if (callerSha != null) {
+            "Caller verification failed ($reasonCode) for ${context.packageName}; " +
+                "installed APK SHA-256 [$callerSha] may not match SuperCore CallerIdentityVerifier pins."
+        } else {
+            "Caller verification failed ($reasonCode) for ${context.packageName}; " +
+                "signing certificate may not match SuperCore CallerIdentityVerifier pins."
+        }
+    }
+
     internal fun hexToBytesOrNull(hex: String): ByteArray? {
         val normalized = hex.replace(":", "").trim().lowercase(Locale.US)
         if (!SHA256_HEX_REGEX.matches(normalized)) return null

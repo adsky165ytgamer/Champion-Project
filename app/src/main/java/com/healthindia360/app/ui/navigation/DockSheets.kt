@@ -1,16 +1,26 @@
 package com.healthindia360.app.ui.navigation
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,11 +29,14 @@ import com.projectdown.stack.adaptive.DownEdgeToEdgePolicy.downSingleSheetPaddin
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -32,19 +45,25 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.healthindia360.app.R
 import com.healthindia360.app.ui.theme.HealthSpacing
+import com.healthindia360.app.ui.theme.LocalIsDarkTheme
 import com.healthindia360.app.ui.theme.TabularMonoStyle
 import com.healthindia360.app.ui.theme.expressivePress
 import com.healthindia360.app.ui.theme.semanticColors
@@ -82,92 +101,260 @@ fun AllAppsLauncherSheet(
 ) {
     val colors = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val pinRegistry = rememberSectionPinRegistry()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = colors.surfaceContainerLow,
+        containerColor = colors.surfaceContainerHigh,
         contentColor = colors.onSurface,
         contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
-        Column(
+        SectionsLauncherContent(
+            currentKey = currentKey,
+            onDismiss = onDismiss,
+            onSelectRoute = onSelectRoute,
+            animationBudget = animationBudget,
+            sectionMetadata = sectionMetadata,
             modifier = Modifier
                 .fillMaxWidth()
                 .downSingleSheetPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = HealthSpacing.Lg)
                 .padding(bottom = HealthSpacing.Xxl)
-                .testTag("all_apps_sheet"),
-            verticalArrangement = Arrangement.spacedBy(HealthSpacing.Md)
+        )
+    }
+}
+
+/**
+ * Centered borderless frosted Sections sheet floating over the transformed backdrop page.
+ * Slides and scales smoothly into center focus above the bottom navigation pill with crisp
+ * readable rows, live metadata, and tap-outside / close-button dismissal.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun CenteredSectionsOverlaySheet(
+    visible: Boolean,
+    currentKey: HealthNavKey,
+    onDismiss: () -> Unit,
+    onSelectRoute: (HealthNavKey) -> Unit,
+    animationBudget: AnimationBudget = AnimationBudget.FULL,
+    sectionMetadata: Map<String, String> = emptyMap(),
+    bottomClearance: Dp = 88.dp,
+    modifier: Modifier = Modifier
+) {
+    val colors = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val isDark = LocalIsDarkTheme.current
+    val sheetContainer = colors.surfaceContainerHigh.copy(alpha = if (isDark) 0.92f else 0.96f)
+
+    val scrimSpec: androidx.compose.animation.core.AnimationSpec<Float> = when (animationBudget) {
+        AnimationBudget.NONE -> snap()
+        AnimationBudget.REDUCED -> tween(120)
+        AnimationBudget.FULL -> tween(if (visible) 180 else 140)
+    }
+    val sheetSpec: androidx.compose.animation.core.AnimationSpec<Float> = when (animationBudget) {
+        AnimationBudget.NONE -> snap()
+        AnimationBudget.REDUCED -> tween(130)
+        AnimationBudget.FULL -> if (visible) motion.defaultSpatialSpec() else motion.fastSpatialSpec()
+    }
+    val scrimProgress by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = scrimSpec,
+        label = "sectionsOverlayScrim"
+    )
+    val sheetProgress by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = sheetSpec,
+        label = "sectionsOverlaySheet"
+    )
+
+    if (!visible && scrimProgress <= 0.001f && sheetProgress <= 0.001f) return
+
+    val clampedAlpha = sheetProgress.coerceIn(0f, 1f)
+    val sheetScale = if (animationBudget == AnimationBudget.FULL) {
+        0.92f + 0.08f * sheetProgress
+    } else {
+        1f
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        // Sibling backdrop scrim: tapping outside dismisses without merging sheet semantics.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    colors.scrim.copy(
+                        alpha = (if (isDark) 0.42f else 0.24f) * scrimProgress.coerceIn(0f, 1f)
+                    )
+                )
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClickLabel = "Dismiss sections",
+                    onClick = onDismiss
+                )
+        )
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(horizontal = HealthSpacing.Lg)
+                .padding(bottom = bottomClearance, top = HealthSpacing.Xxl),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = sheetContainer,
+                contentColor = colors.onSurface,
+                tonalElevation = 0.dp,
+                shadowElevation = 18.dp,
+                modifier = Modifier
+                    .graphicsLayer {
+                        alpha = clampedAlpha
+                        scaleX = sheetScale
+                        scaleY = sheetScale
+                        translationY = if (animationBudget == AnimationBudget.FULL) {
+                            (1f - sheetProgress) * 44.dp.toPx()
+                        } else {
+                            0f
+                        }
+                        transformOrigin = TransformOrigin(0.5f, 0.85f)
+                    }
+                    .fillMaxWidth()
+                    .widthIn(max = 440.dp)
+                    .pointerInput(Unit) {
+                        detectTapGestures { /* absorb taps on sheet card surface */ }
+                    }
+            ) {
+                SectionsLauncherContent(
+                    currentKey = currentKey,
+                    onDismiss = onDismiss,
+                    onSelectRoute = onSelectRoute,
+                    animationBudget = animationBudget,
+                    sectionMetadata = sectionMetadata,
+                    showCloseButton = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(HealthSpacing.Lg)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Shared borderless Sections list used inside both [CenteredSectionsOverlaySheet]
+ * and [AllAppsLauncherSheet].
+ */
+@Composable
+internal fun SectionsLauncherContent(
+    currentKey: HealthNavKey,
+    onDismiss: () -> Unit,
+    onSelectRoute: (HealthNavKey) -> Unit,
+    animationBudget: AnimationBudget = AnimationBudget.FULL,
+    sectionMetadata: Map<String, String> = emptyMap(),
+    showCloseButton: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val colors = MaterialTheme.colorScheme
+    val pinRegistry = rememberSectionPinRegistry()
+
+    Column(
+        modifier = modifier.testTag("all_apps_sheet"),
+        verticalArrangement = Arrangement.spacedBy(HealthSpacing.Md)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
             ) {
                 Text(
                     text = stringResource(R.string.sections_sheet_title),
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = colors.onSurface
                 )
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(colors.surfaceContainerHigh)
-                        .border(1.dp, colors.outlineVariant, CircleShape)
+                        .background(colors.secondaryContainer.copy(alpha = 0.78f))
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     Text(
                         text = "${HealthNavKey.allLauncherDestinations.size}",
                         style = TabularMonoStyle,
-                        color = colors.onSurfaceVariant
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.onSecondaryContainer
+                    )
+                }
+            }
+            if (showCloseButton) {
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(HealthSpacing.TouchTarget)
+                        .clip(CircleShape)
+                        .background(colors.surfaceContainerHighest.copy(alpha = 0.72f))
+                        .testTag("sections_sheet_close_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Close sections",
+                        tint = colors.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .sectionPinContainer(pinRegistry)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(colors.surfaceContainerLowest.copy(alpha = 0.76f))
+            ) {
+                HealthNavKey.allLauncherDestinations.forEachIndexed { idx, dest ->
+                    if (idx > 0) {
+                        HorizontalDivider(
+                            thickness = 0.5.dp,
+                            color = colors.outlineVariant.copy(alpha = 0.24f)
+                        )
+                    }
+                    val selected = (dest::class == currentKey::class)
+                    val subtitle = sectionMetadata[dest.routeId] ?: defaultSectionSubtitle(dest)
+                    SectionListRow(
+                        destination = dest,
+                        subtitle = subtitle,
+                        selected = selected,
+                        animationBudget = animationBudget,
+                        pinRegistry = pinRegistry,
+                        onClick = {
+                            onDismiss()
+                            onSelectRoute(dest)
+                        },
+                        modifier = Modifier.testTag("apps_tile_${dest.routeId}")
                     )
                 }
             }
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .sectionPinContainer(pinRegistry)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(colors.surfaceContainer)
-                        .border(1.dp, colors.outlineVariant, RoundedCornerShape(20.dp))
-                ) {
-                    HealthNavKey.allLauncherDestinations.forEachIndexed { idx, dest ->
-                        if (idx > 0) {
-                            HorizontalDivider(thickness = 1.dp, color = colors.outlineVariant)
-                        }
-                        val selected = (dest::class == currentKey::class)
-                        val subtitle = sectionMetadata[dest.routeId] ?: defaultSectionSubtitle(dest)
-                        SectionListRow(
-                            destination = dest,
-                            subtitle = subtitle,
-                            selected = selected,
-                            animationBudget = animationBudget,
-                            pinRegistry = pinRegistry,
-                            onClick = {
-                                onDismiss()
-                                onSelectRoute(dest)
-                            },
-                            modifier = Modifier.testTag("apps_tile_${dest.routeId}")
-                        )
-                    }
-                }
-
-                DynamicSectionPinOverlay(
-                    activeRouteId = currentKey.routeId,
-                    registry = pinRegistry,
-                    animationBudget = animationBudget,
-                    modifier = Modifier.matchParentSize()
-                )
-            }
+            DynamicSectionPinOverlay(
+                activeRouteId = currentKey.routeId,
+                registry = pinRegistry,
+                animationBudget = animationBudget,
+                modifier = Modifier.matchParentSize()
+            )
         }
     }
 }
@@ -264,9 +451,9 @@ private fun defaultSectionSubtitle(destination: HealthNavKey): String = when (de
     HealthNavKey.CommandCenter -> "Readiness, KPIs & today's schedule"
     HealthNavKey.Medications -> "Dose slots, reminders & strip scanner"
     HealthNavKey.Records -> "Medical bills, categories & pharmacies"
-    HealthNavKey.AiInsights -> "AI coach & 7-day readiness table"
+    HealthNavKey.AiInsights -> "AI coach & Your Activity Table"
     is HealthNavKey.Fitness -> "Water, steps, exercise & sleep"
-    HealthNavKey.System -> "Cloud sync, backup & preferences"
+    HealthNavKey.System -> "Cloud sync, data & preferences"
 }
 
 /**
@@ -364,9 +551,8 @@ fun RouteQuickActionsSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(colors.surfaceContainer)
-                    .border(1.dp, colors.outlineVariant, RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(colors.surfaceContainerLowest.copy(alpha = 0.76f))
             ) {
                 actions.forEachIndexed { idx, item ->
                     if (idx > 0) {

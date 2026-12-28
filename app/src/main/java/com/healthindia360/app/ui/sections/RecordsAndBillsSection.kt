@@ -93,6 +93,8 @@ import com.healthindia360.app.ui.theme.TabularMonoStyle
 import com.healthindia360.app.ui.theme.expressivePress
 import com.healthindia360.app.ui.theme.semanticColors
 import com.projectdown.stack.adaptive.DownEdgeToEdgePolicy.downSingleSheetPadding
+import com.projectdown.stack.ui.auroraMeshBackground
+import com.projectdown.stack.ui.downIdleCardColor
 import com.projectdown.stack.optimizer.AnimationBudget
 import java.util.Locale
 
@@ -186,6 +188,9 @@ fun RecordsAndBillsSection(
                     actionContainer = semantics.cautionContainer,
                     actionIconVector = Icons.Outlined.Add,
                     actionTestTag = "bills_add_button",
+                    auroraAccentA = semantics.caution,
+                    auroraAccentB = colors.secondary,
+                    auroraAccentC = colors.tertiary,
                     onActionClick = {
                         editingBillId = null
                         vm.clearBillScanDraft()
@@ -198,9 +203,14 @@ fun RecordsAndBillsSection(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(colors.surfaceContainer)
-                        .border(1.dp, colors.outlineVariant, RoundedCornerShape(20.dp))
+                        .auroraMeshBackground(
+                            accentA = semantics.caution,
+                            accentB = colors.secondary,
+                            accentC = colors.tertiary,
+                            shape = RoundedCornerShape(24.dp),
+                            active = filteredTotal > 0.0,
+                            intensity = 0.82f
+                        )
                         .padding(HealthSpacing.Lg),
                     verticalArrangement = Arrangement.spacedBy(HealthSpacing.Md)
                 ) {
@@ -352,9 +362,8 @@ fun RecordsAndBillsSection(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(colors.surfaceContainer)
-                        .border(1.dp, colors.outlineVariant, RoundedCornerShape(20.dp))
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(if (filteredBills.isEmpty()) downIdleCardColor() else colors.surfaceContainer)
                         .padding(HealthSpacing.Lg),
                     verticalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
                 ) {
@@ -391,13 +400,15 @@ fun RecordsAndBillsSection(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(16.dp))
                                 .background(colors.surfaceContainerLow)
-                                .border(1.dp, colors.outlineVariant, RoundedCornerShape(14.dp))
                         ) {
                             visibleBills.forEachIndexed { idx, bill ->
                                 if (idx > 0) {
-                                    HorizontalDivider(thickness = 1.dp, color = colors.outlineVariant)
+                                    HorizontalDivider(
+                                        thickness = 1.dp,
+                                        color = colors.outlineVariant.copy(alpha = 0.45f)
+                                    )
                                 }
                                 BillLedgerRow(
                                     bill = bill,

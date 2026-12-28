@@ -17,12 +17,16 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -78,6 +82,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.healthindia360.app.ai.configureAppCheck
+import com.healthindia360.app.data.HomeLayoutStore
 import com.healthindia360.app.data.MedicineRepository
 import com.healthindia360.app.data.ReadinessFormatter
 import com.healthindia360.app.data.TimeUtil
@@ -98,7 +103,7 @@ import com.healthindia360.app.ui.StepsViewModel
 import com.healthindia360.app.ui.UiState
 import com.healthindia360.app.ui.WaterScreenContent
 import com.healthindia360.app.ui.WaterTrackerViewModel
-import com.healthindia360.app.ui.navigation.AllAppsLauncherSheet
+import com.healthindia360.app.ui.navigation.CenteredSectionsOverlaySheet
 import com.healthindia360.app.ui.navigation.CollapsibleExpressiveSidebar
 import com.healthindia360.app.ui.navigation.HealthNavKey
 import com.healthindia360.app.ui.navigation.HealthNavigationBar
@@ -117,6 +122,7 @@ import com.healthindia360.app.supercore.ParsedSuperCoreDeepLink
 import com.healthindia360.app.supercore.SuperCoreClient
 import com.healthindia360.app.supercore.SuperCoreDeepLinkRouter
 import com.healthindia360.app.supercore.SuperCoreSyncBus
+import com.healthindia360.app.supercore.rememberSuperCoreDataHost
 import com.projectdown.stack.adaptive.AdaptiveUiSpec
 import com.projectdown.stack.adaptive.DownAdaptiveNavigationContainer
 import com.projectdown.stack.adaptive.DownAdaptiveRoot
@@ -213,6 +219,7 @@ class MainActivity : ComponentActivity() {
                     HealthIndia360Root(
                         adaptiveSpec = adaptiveSpec,
                         uiPreferences = app.uiPreferences,
+                        homeLayoutStore = app.homeLayoutStore,
                         hapticsEnabled = hapticsEnabled,
                         sduiRepository = app.sduiRepository,
                         waterViewModel = waterViewModel,
@@ -227,6 +234,10 @@ class MainActivity : ComponentActivity() {
                         onBrokerSignIn = {
                             val webClientId = getString(R.string.supercore_web_client_id)
                             clientAuthBridge.launchSignIn(webClientId = webClientId, allowFallback = false)
+                        },
+                        onSwitchAccount = {
+                            val webClientId = getString(R.string.supercore_web_client_id)
+                            clientAuthBridge.launchSwitchAccount(webClientId = webClientId)
                         }
                     )
                 }
@@ -278,6 +289,7 @@ class MainActivity : ComponentActivity() {
 private fun HealthIndia360Root(
     adaptiveSpec: AdaptiveUiSpec,
     uiPreferences: UiPreferences,
+    homeLayoutStore: HomeLayoutStore,
     hapticsEnabled: Boolean,
     sduiRepository: SduiRemoteConfigRepository,
     waterViewModel: WaterTrackerViewModel,
@@ -289,7 +301,8 @@ private fun HealthIndia360Root(
     cloudSyncViewModel: CloudSyncViewModel,
     pendingDeepLinkState: MutableStateFlow<ParsedSuperCoreDeepLink?>,
     onConsumeDeepLink: () -> Unit,
-    onBrokerSignIn: () -> Unit
+    onBrokerSignIn: () -> Unit,
+    onSwitchAccount: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     var activeRouteIndex by rememberSaveable { mutableStateOf(0) } // 0=Home, 1=Meds, 2=Bills, 3=Insights, 4=Fitness
@@ -314,6 +327,7 @@ private fun HealthIndia360Root(
     }
 
     fun navigateTo(key: HealthNavKey) {
+        showAllAppsSheet = false
         when (key) {
             HealthNavKey.CommandCenter -> {
                 showAccountSheet = false
@@ -475,6 +489,28 @@ private fun HealthIndia360Root(
 
     val useSidebar = adaptiveSpec.widthSizeClass != WindowWidthSizeClass.Compact
 
+    val intFmt = remember { java.text.NumberFormat.getIntegerInstance(java.util.Locale.getDefault()) }
+    val sectionMetadata = remember(
+        insightsState.readinessResult,
+        medicineState.takenTodayCount,
+        medicineState.reminders.size,
+        medicineState.activeReminderCount,
+        medicineState.bills.size,
+        medicineState.totalBillsInr,
+        waterState.summary.totalMl,
+        stepsState.summary.totalSteps,
+        syncState.isSignedIn
+    ) {
+        mapOf(
+            HealthNavKey.CommandCenter.routeId to "Readiness ${ReadinessFormatter.formatScoreOutOf100(insightsState.readinessResult.score)} · ${insightsState.readinessResult.statusLabel}",
+            HealthNavKey.Medications.routeId to "${intFmt.format(medicineState.takenTodayCount)}/${intFmt.format(medicineState.reminders.size)} doses · ${intFmt.format(medicineState.activeReminderCount)} active",
+            HealthNavKey.Records.routeId to "${intFmt.format(medicineState.bills.size)} bills · ₹${String.format(java.util.Locale.getDefault(), "%.0f", medicineState.totalBillsInr)}",
+            HealthNavKey.AiInsights.routeId to "Coach & Your Activity Table (${ReadinessFormatter.formatScoreOutOf100(insightsState.readinessResult.score)})",
+            "fitness" to "${intFmt.format(waterState.summary.totalMl)} ml water · ${intFmt.format(stepsState.summary.totalSteps)} steps",
+            HealthNavKey.System.routeId to if (syncState.isSignedIn) "Cloud sync connected" else "Local only · Data & settings"
+        )
+    }
+
     val handleSduiAction: (SduiActionId) -> Unit = { actionId ->
         when (actionId) {
             SduiActionId.OPEN_SCANNER,
@@ -504,144 +540,215 @@ private fun HealthIndia360Root(
         content = { railActive ->
             val isImeVisible = DownEdgeToEdgePolicy.isImeVisible()
             val scrollBottomClearance = DownEdgeToEdgePolicy.floatingBottomClearance(railActive)
-            val pillClearanceForComposer = if (railActive) 0.dp else DownEdgeToEdgePolicy.FloatingPillClearance
+            val isAiInsightsRoute = activeRouteIndex == 3
+            val spatialSpec = if (adaptiveSpec.animationBudget == AnimationBudget.NONE) {
+                snap()
+            } else {
+                AppMotion.defaultSpatialSpec<Float>()
+            }
+            val dpSpatialSpec = if (adaptiveSpec.animationBudget == AnimationBudget.NONE) {
+                snap()
+            } else {
+                AppMotion.defaultSpatialSpec<Dp>()
+            }
+            val backdropScale by animateFloatAsState(
+                targetValue = if (showAllAppsSheet) 0.92f else 1f,
+                animationSpec = spatialSpec,
+                label = "pageSheetBackdropScale"
+            )
+            val backdropCorner by animateDpAsState(
+                targetValue = if (showAllAppsSheet) 28.dp else 0.dp,
+                animationSpec = dpSpatialSpec,
+                label = "pageSheetBackdropCorner"
+            )
+            val backdropOffsetY by animateDpAsState(
+                targetValue = if (showAllAppsSheet) 10.dp else 0.dp,
+                animationSpec = dpSpatialSpec,
+                label = "pageSheetBackdropOffsetY"
+            )
 
-            Box(modifier = Modifier.fillMaxSize()) {
-                Scaffold(
-                    modifier = Modifier.fillMaxSize(),
-                    containerColor = colors.background,
-                    contentColor = colors.onSurface,
-                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                    topBar = {
-                        if (activeRouteIndex != 0 || !useSidebar) {
-                            TopAppBar(
-                                navigationIcon = {
-                                    if (activeRouteIndex != 0) {
-                                        IconButton(
-                                            onClick = { activeRouteIndex = 0 },
-                                            modifier = Modifier.testTag("top_back_to_command")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                                contentDescription = "Back to Home",
-                                                tint = colors.onSurface
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        if (showAllAppsSheet) colors.surfaceContainerHighest else colors.background
+                    )
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = backdropScale
+                            scaleY = backdropScale
+                            translationY = backdropOffsetY.toPx()
+                        }
+                        .clip(RoundedCornerShape(backdropCorner.coerceAtLeast(0.dp)))
+                ) {
+                    Scaffold(
+                        modifier = Modifier.fillMaxSize(),
+                        containerColor = colors.background,
+                        contentColor = colors.onSurface,
+                        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                        topBar = {
+                            if (activeRouteIndex != 0 || !useSidebar) {
+                                TopAppBar(
+                                    navigationIcon = {
+                                        if (activeRouteIndex != 0) {
+                                            IconButton(
+                                                onClick = { activeRouteIndex = 0 },
+                                                modifier = Modifier.testTag("top_back_to_command")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                                    contentDescription = "Back to Home",
+                                                    tint = colors.onSurface
+                                                )
+                                            }
+                                        }
+                                    },
+                                    title = {
+                                        AnimatedContent(
+                                            targetState = currentKey.label,
+                                            transitionSpec = { AppMotion.titleTransform(adaptiveSpec.animationBudget) },
+                                            label = "topBarTitleTransition"
+                                        ) { title ->
+                                            Text(
+                                                text = if (activeRouteIndex == 0) "Health India 360" else title,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = colors.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
-                                    }
-                                },
-                                title = {
-                                    AnimatedContent(
-                                        targetState = currentKey.label,
-                                        transitionSpec = { AppMotion.titleTransform(adaptiveSpec.animationBudget) },
-                                        label = "topBarTitleTransition"
-                                    ) { title ->
-                                        Text(
-                                            text = if (activeRouteIndex == 0) "Health India 360" else title,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = colors.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                },
-                                actions = {
-                                    IconButton(
-                                        onClick = { navigateTo(HealthNavKey.System) },
-                                        modifier = Modifier.testTag("top_open_cloud_sync")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.AccountCircle,
-                                            contentDescription = "Account & System",
-                                            tint = if (syncState.isSignedIn) colors.primary else colors.onSurfaceVariant
-                                        )
-                                    }
-                                },
-                                colors = TopAppBarDefaults.topAppBarColors(
-                                    containerColor = colors.background,
-                                    titleContentColor = colors.onSurface
+                                    },
+                                    actions = {
+                                        IconButton(
+                                            onClick = { navigateTo(HealthNavKey.System) },
+                                            modifier = Modifier.testTag("top_open_cloud_sync")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.AccountCircle,
+                                                contentDescription = "Account & System",
+                                                tint = if (syncState.isSignedIn) colors.primary else colors.onSurfaceVariant
+                                            )
+                                        }
+                                    },
+                                    colors = TopAppBarDefaults.topAppBarColors(
+                                        containerColor = colors.background,
+                                        titleContentColor = colors.onSurface
+                                    )
                                 )
-                            )
+                            }
                         }
-                    }
-                ) { innerPadding ->
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(innerPadding)
-                            .consumeWindowInsets(innerPadding)
-                    ) {
-                        AnimatedContent(
-                            targetState = activeRouteIndex,
-                            transitionSpec = {
-                                AppMotion.sectionTransform<Int>(
-                                    budget = adaptiveSpec.animationBudget,
-                                    forward = targetState >= initialState
-                                )
-                            },
-                            label = "sectionContentTransition",
-                            modifier = Modifier.fillMaxSize()
-                        ) { routeIdx ->
-                            when (routeIdx) {
-                                0 -> CommandCenterScreen(
-                                    adaptiveSpec = adaptiveSpec,
-                                    sduiState = sduiState,
-                                    waterState = waterState,
-                                    stepsState = stepsState,
-                                    exerciseState = exerciseState,
-                                    sleepState = sleepState,
-                                    insightsState = insightsState,
-                                    medicineState = medicineState,
-                                    syncState = syncState,
-                                    onSduiAction = handleSduiAction,
-                                    onQuickAddWater250 = { waterViewModel.addOneOff(TimeUtil.nowTime(), 250) },
-                                    onToggleReminderTaken = { id -> medicineViewModel.toggleReminderTaken(id) },
-                                    onSnoozeReminder15m = { id -> medicineViewModel.snoozeReminder(id, 15) },
-                                    onOpenMedications = { navigateTo(HealthNavKey.Medications) },
-                                    onOpenScanner = { navigateTo(HealthNavKey.Medications) },
-                                    onOpenRecords = { navigateTo(HealthNavKey.Records) },
-                                    onOpenAiInsights = { navigateTo(HealthNavKey.AiInsights) },
-                                    onOpenFitness = { tab -> navigateTo(HealthNavKey.Fitness(tab)) },
-                                    onOpenAccountSheet = { showAccountSheet = true },
-                                    bottomContentPadding = scrollBottomClearance,
-                                    addStatusBarsPadding = (activeRouteIndex == 0 && useSidebar)
-                                )
-                                1 -> MedicationsSection(
-                                    vm = medicineViewModel,
-                                    state = medicineState,
-                                    animationBudget = adaptiveSpec.animationBudget,
-                                    onJumpToBills = { navigateTo(HealthNavKey.Records) },
-                                    bottomContentPadding = scrollBottomClearance
-                                )
-                                2 -> RecordsAndBillsSection(
-                                    vm = medicineViewModel,
-                                    state = medicineState,
-                                    animationBudget = adaptiveSpec.animationBudget,
-                                    bottomContentPadding = scrollBottomClearance
-                                )
-                                3 -> AiChatInsightsSection(
-                                    vm = insightsViewModel,
-                                    medicineState = medicineState,
-                                    adaptiveSpec = adaptiveSpec,
-                                    onNavigateToFitness = { tab -> navigateTo(HealthNavKey.Fitness(tab)) },
-                                    floatingBarClearance = pillClearanceForComposer
-                                )
-                                else -> FitnessHubContainer(
-                                    subTab = fitnessSubTab,
-                                    animationBudget = adaptiveSpec.animationBudget,
-                                    onSelectSubTab = { fitnessSubTab = it },
-                                    waterViewModel = waterViewModel,
-                                    waterState = waterState,
-                                    stepsViewModel = stepsViewModel,
-                                    stepsState = stepsState,
-                                    exerciseViewModel = exerciseViewModel,
-                                    sleepViewModel = sleepViewModel,
-                                    bottomContentPadding = scrollBottomClearance
-                                )
+                    ) { innerPadding ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding)
+                                .consumeWindowInsets(innerPadding)
+                        ) {
+                            AnimatedContent(
+                                targetState = activeRouteIndex,
+                                transitionSpec = {
+                                    AppMotion.sectionTransform<Int>(
+                                        budget = adaptiveSpec.animationBudget,
+                                        forward = targetState >= initialState
+                                    )
+                                },
+                                label = "sectionContentTransition",
+                                modifier = Modifier.fillMaxSize()
+                            ) { routeIdx ->
+                                when (routeIdx) {
+                                    0 -> CommandCenterScreen(
+                                        adaptiveSpec = adaptiveSpec,
+                                        homeLayoutStore = homeLayoutStore,
+                                        sduiState = sduiState,
+                                        waterState = waterState,
+                                        stepsState = stepsState,
+                                        exerciseState = exerciseState,
+                                        sleepState = sleepState,
+                                        insightsState = insightsState,
+                                        medicineState = medicineState,
+                                        syncState = syncState,
+                                        onSduiAction = handleSduiAction,
+                                        onQuickAddWater250 = { waterViewModel.addOneOff(TimeUtil.nowTime(), 250) },
+                                        onToggleReminderTaken = { id -> medicineViewModel.toggleReminderTaken(id) },
+                                        onSnoozeReminder15m = { id -> medicineViewModel.snoozeReminder(id, 15) },
+                                        onOpenMedications = { navigateTo(HealthNavKey.Medications) },
+                                        onOpenScanner = { navigateTo(HealthNavKey.Medications) },
+                                        onOpenRecords = { navigateTo(HealthNavKey.Records) },
+                                        onOpenAiInsights = { navigateTo(HealthNavKey.AiInsights) },
+                                        onOpenFitness = { tab -> navigateTo(HealthNavKey.Fitness(tab)) },
+                                        onOpenAccountSheet = { showAccountSheet = true },
+                                        bottomContentPadding = scrollBottomClearance,
+                                        addStatusBarsPadding = (activeRouteIndex == 0 && useSidebar)
+                                    )
+                                    1 -> MedicationsSection(
+                                        vm = medicineViewModel,
+                                        state = medicineState,
+                                        animationBudget = adaptiveSpec.animationBudget,
+                                        onJumpToBills = { navigateTo(HealthNavKey.Records) },
+                                        bottomContentPadding = scrollBottomClearance
+                                    )
+                                    2 -> RecordsAndBillsSection(
+                                        vm = medicineViewModel,
+                                        state = medicineState,
+                                        animationBudget = adaptiveSpec.animationBudget,
+                                        bottomContentPadding = scrollBottomClearance
+                                    )
+                                    3 -> AiChatInsightsSection(
+                                        vm = insightsViewModel,
+                                        medicineState = medicineState,
+                                        adaptiveSpec = adaptiveSpec,
+                                        onNavigateToFitness = { tab -> navigateTo(HealthNavKey.Fitness(tab)) },
+                                        floatingBarClearance = 0.dp,
+                                        integratedNavBar = {
+                                            AnimatedVisibility(
+                                                visible = !railActive && !isImeVisible && !showAllAppsSheet,
+                                                enter = fadeIn(tween(140)),
+                                                exit = fadeOut(tween(100))
+                                            ) {
+                                                HealthNavigationBar(
+                                                    currentKey = currentKey,
+                                                    onNavigate = ::navigateTo,
+                                                    onLongPressRoute = { route -> longPressedRouteId = route.routeId },
+                                                    onOpenAllApps = { showAllAppsSheet = !showAllAppsSheet },
+                                                    isOverflowOpen = showAllAppsSheet,
+                                                    overflowSectionMetadata = sectionMetadata,
+                                                    animationBudget = adaptiveSpec.animationBudget,
+                                                    integrated = true
+                                                )
+                                            }
+                                        }
+                                    )
+                                    else -> FitnessHubContainer(
+                                        subTab = fitnessSubTab,
+                                        animationBudget = adaptiveSpec.animationBudget,
+                                        onSelectSubTab = { fitnessSubTab = it },
+                                        waterViewModel = waterViewModel,
+                                        waterState = waterState,
+                                        stepsViewModel = stepsViewModel,
+                                        stepsState = stepsState,
+                                        exerciseViewModel = exerciseViewModel,
+                                        sleepViewModel = sleepViewModel,
+                                        bottomContentPadding = scrollBottomClearance
+                                    )
+                                }
                             }
                         }
                     }
                 }
+
+                CenteredSectionsOverlaySheet(
+                    visible = showAllAppsSheet,
+                    currentKey = currentKey,
+                    onDismiss = { showAllAppsSheet = false },
+                    onSelectRoute = ::navigateTo,
+                    animationBudget = adaptiveSpec.animationBudget,
+                    sectionMetadata = sectionMetadata,
+                    bottomClearance = if (railActive) 24.dp else 88.dp
+                )
 
                 val pillEnter = when (adaptiveSpec.animationBudget) {
                     AnimationBudget.NONE -> EnterTransition.None
@@ -658,7 +765,7 @@ private fun HealthIndia360Root(
                             slideOutVertically(AppMotion.fastSpatialSpec<IntOffset>()) { it / 2 }
                 }
                 AnimatedVisibility(
-                    visible = !railActive && !isImeVisible,
+                    visible = !railActive && !isImeVisible && (!isAiInsightsRoute || showAllAppsSheet),
                     enter = pillEnter,
                     exit = pillExit,
                     modifier = Modifier.align(Alignment.BottomCenter)
@@ -667,14 +774,22 @@ private fun HealthIndia360Root(
                         currentKey = currentKey,
                         onNavigate = ::navigateTo,
                         onLongPressRoute = { route -> longPressedRouteId = route.routeId },
-                        onOpenAllApps = { showAllAppsSheet = true }
+                        onOpenAllApps = { showAllAppsSheet = !showAllAppsSheet },
+                        isOverflowOpen = showAllAppsSheet,
+                        overflowSectionMetadata = sectionMetadata,
+                        animationBudget = adaptiveSpec.animationBudget
                     )
                 }
             }
         }
     )
 
-    if (showAccountSheet) {
+    val superCoreDataHost = rememberSuperCoreDataHost(
+        onExportDataJson = { medicineViewModel.exportLocalDataJson() },
+        onImportDataJson = { rawJson -> medicineViewModel.importLocalDataJson(rawJson) }
+    )
+
+    if (showAccountSheet && !superCoreDataHost.isSheetOpen) {
         AccountSystemSheet(
             syncState = syncState,
             authFeedback = authFeedbackEvent,
@@ -684,12 +799,12 @@ private fun HealthIndia360Root(
             animationBudget = adaptiveSpec.animationBudget,
             onDismiss = { showAccountSheet = false },
             onSignInClick = onBrokerSignIn,
-            onSwitchAccountClick = onBrokerSignIn,
+            onSwitchAccountClick = onSwitchAccount,
             onSyncNowClick = { cloudSyncViewModel.syncNow() },
             onClearCloudCopyClick = { cloudSyncViewModel.clearCloudCopy() },
             onSignOutClick = { cloudSyncViewModel.signOut() },
             onResetMedicineDataClick = { medicineViewModel.resetMedicineDemoData() },
-            onExportBackupJson = { medicineViewModel.exportLocalBackupJson() },
+            dataHostState = superCoreDataHost,
             onAutoSyncToggle = { cloudSyncViewModel.setAutoSyncEnabled(it) },
             onWifiOnlyToggle = { cloudSyncViewModel.setWifiOnlyEnabled(it) },
             onFcmNudgeToggle = { cloudSyncViewModel.setFcmNudgeEnabled(it) },
@@ -702,36 +817,7 @@ private fun HealthIndia360Root(
         )
     }
 
-    if (showAllAppsSheet) {
-        val intFmt = remember { java.text.NumberFormat.getIntegerInstance(java.util.Locale.getDefault()) }
-        val sectionMetadata = remember(
-            insightsState.readinessResult,
-            medicineState.takenTodayCount,
-            medicineState.reminders.size,
-            medicineState.activeReminderCount,
-            medicineState.bills.size,
-            medicineState.totalBillsInr,
-            waterState.summary.totalMl,
-            stepsState.summary.totalSteps,
-            syncState.isSignedIn
-        ) {
-            mapOf(
-                HealthNavKey.CommandCenter.routeId to "Readiness ${ReadinessFormatter.formatScoreOutOf100(insightsState.readinessResult.score)} · ${insightsState.readinessResult.statusLabel}",
-                HealthNavKey.Medications.routeId to "${intFmt.format(medicineState.takenTodayCount)}/${intFmt.format(medicineState.reminders.size)} doses · ${intFmt.format(medicineState.activeReminderCount)} active",
-                HealthNavKey.Records.routeId to "${intFmt.format(medicineState.bills.size)} bills · ₹${String.format(java.util.Locale.getDefault(), "%.0f", medicineState.totalBillsInr)}",
-                HealthNavKey.AiInsights.routeId to "Coach & readiness table (${ReadinessFormatter.formatScoreOutOf100(insightsState.readinessResult.score)})",
-                "fitness" to "${intFmt.format(waterState.summary.totalMl)} ml water · ${intFmt.format(stepsState.summary.totalSteps)} steps",
-                HealthNavKey.System.routeId to if (syncState.isSignedIn) "Cloud sync connected" else "Local only · Backup & settings"
-            )
-        }
-        AllAppsLauncherSheet(
-            currentKey = currentKey,
-            onDismiss = { showAllAppsSheet = false },
-            onSelectRoute = ::navigateTo,
-            animationBudget = adaptiveSpec.animationBudget,
-            sectionMetadata = sectionMetadata
-        )
-    }
+
 
     longPressedRouteId?.let { routeId ->
         HealthNavKey.fromRouteId(routeId)?.let { targetRoute ->
