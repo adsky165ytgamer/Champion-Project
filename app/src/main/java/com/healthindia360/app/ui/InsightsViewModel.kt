@@ -1,11 +1,15 @@
 package com.healthindia360.app.ui
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.firebase.ai.type.content
 import com.healthindia360.app.HealthIndia360App
+import com.healthindia360.app.ai.CoachModelMode
 import com.healthindia360.app.ai.GeminiWellnessCoach
 import com.healthindia360.app.cache.ViewCache
 import com.healthindia360.app.data.DailyWellnessSnapshot
@@ -14,6 +18,7 @@ import com.healthindia360.app.data.ExerciseDefaults
 import com.healthindia360.app.data.ExerciseEntry
 import com.healthindia360.app.data.ExerciseRepository
 import com.healthindia360.app.data.ExerciseType
+import com.healthindia360.app.data.InsightRecommendation
 import com.healthindia360.app.data.InsightSource
 import com.healthindia360.app.data.InsightsReport
 import com.healthindia360.app.data.MedicineRepository
@@ -42,10 +47,11 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
-import java.time.format.TextStyle
 import java.util.Locale
+import java.util.UUID
 
 private const val TAG = "InsightsViewModel"
+private const val CHAT_IMAGE_MAX_EDGE = 1280
 
 sealed interface GeminiCoachUiState {
     data object Idle : GeminiCoachUiState
@@ -57,7 +63,10 @@ sealed interface GeminiCoachUiState {
 
 data class CoachMessage(
     val role: String, // "user" or "model"
-    val text: String
+    val text: String,
+    val id: String = UUID.randomUUID().toString(),
+    val mode: CoachModelMode = CoachModelMode.SMART,
+    val attachedBitmap: Bitmap? = null
 )
 
 data class InsightsUiState(
@@ -71,8 +80,9 @@ data class InsightsUiState(
     val geminiError: String? = null,
     val coachState: GeminiCoachUiState = GeminiCoachUiState.Idle,
     val coachMessages: List<CoachMessage> = emptyList(),
-    val coachMode: com.healthindia360.app.ai.CoachModelMode = com.healthindia360.app.ai.CoachModelMode.SMART,
-    val attachedCoachBitmap: android.graphics.Bitmap? = null
+    val coachMode: CoachModelMode = CoachModelMode.SMART,
+    val attachedCoachBitmap: Bitmap? = null,
+    val attachmentError: String? = null
 ) {
     companion object {
         fun emptySnapshot(): DailyWellnessSnapshot = DailyWellnessSnapshot(
@@ -102,7 +112,7 @@ data class InsightsUiState(
  * Aggregates all local trackers on [Dispatchers.IO], emits an immediate
  * deterministic baseline (launch 1 ready with zero blocking), caches derived
  * reports in [ViewCache], and calls Gemini via Firebase AI Logic ([GeminiWellnessCoach])
- * when the Insights tab is active or refreshed, plus interactive streaming Q&A.
+ * with Standard / Smart mode switching, multimodal image input, and streaming structured replies.
  */
 class InsightsViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -153,23 +163,83 @@ class InsightsViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun setCoachMode(mode: com.healthindia360.app.ai.CoachModelMode) {
+    fun setCoachMode(mode: CoachModelMode) {
         _state.update { it.copy(coachMode = mode) }
     }
 
-    fun setAttachedCoachBitmap(bitmap: android.graphics.Bitmap?) {
-        _state.update { it.copy(attachedCoachBitmap = bitmap) }
+    fun setAttachedCoachBitmap(bitmap: Bitmap?) {
+        if (bitmap == null) {
+            _state.update { it.copy(attachedCoachBitmap = null, attachmentError = null) }
+            return
+        }
+        viewModelScope.launch {
+            val scaled = withContext(Dispatchers.Default) {
+                GeminiWellnessCoach.downscaleBitmap(bitmap, CHAT_IMAGE_MAX_EDGE)
+            }
+            _state.update { it.copy(attachedCoachBitmap = scaled, attachmentError = null) }
+        }
+    }
+
+    fun attachImageFromUri(uri: Uri?) {
+        if (uri == null) return
+        viewModelScope.launch {
+            val decoded = withContext(Dispatchers.IO) {
+                decodeScaledBitmapFromUri(uri, CHAT_IMAGE_MAX_EDGE)
+            }
+            if (decoded != null) {
+                _state.update { it.copy(attachedCoachBitmap = decoded, attachmentError = null) }
+            } else {
+                _state.update {
+                    it.copy(attachmentError = "Unable to read selected image. Try another photo.")
+                }
+            }
+        }
     }
 
     fun clearAttachedCoachBitmap() {
-        _state.update { it.copy(attachedCoachBitmap = null) }
+        _state.update { it.copy(attachedCoachBitmap = null, attachmentError = null) }
     }
 
-    fun askCoach(rawQuestion: String, bitmap: android.graphics.Bitmap? = _state.value.attachedCoachBitmap) {
+    fun clearAttachmentError() {
+        _state.update { it.copy(attachmentError = null) }
+    }
+
+    fun stopCoachStreaming() {
+        val currentState = _state.value.coachState
+        coachJob?.cancel()
+        coachJob = null
+        if (currentState is GeminiCoachUiState.Streaming && currentState.text.isNotBlank()) {
+            val partial = currentState.text.trim()
+            val mode = _state.value.coachMode
+            _state.update { current ->
+                current.copy(
+                    coachMessages = current.coachMessages + CoachMessage(
+                        role = "model",
+                        text = partial,
+                        mode = mode
+                    ),
+                    coachState = GeminiCoachUiState.Success(partial)
+                )
+            }
+        } else {
+            _state.update { it.copy(coachState = GeminiCoachUiState.Idle) }
+        }
+    }
+
+    fun askCoachAboutRecommendation(rec: InsightRecommendation) {
+        val prompt = rec.coachPrompt.ifBlank {
+            "Build a practical, structured plan and schedule table for \"${rec.title}\" (${rec.pillar.label}: ${rec.guidance})."
+        }
+        askCoach(rawQuestion = prompt, bitmap = null)
+    }
+
+    fun askCoach(rawQuestion: String, bitmap: Bitmap? = _state.value.attachedCoachBitmap) {
         val question = rawQuestion.trim()
         if (question.isBlank() && bitmap == null) return
 
-        val promptText = question.ifBlank { "Please analyze this attached image for my health and wellness." }
+        val promptText = question.ifBlank {
+            "Analyze this attached image in the context of my health metrics and give a structured summary table."
+        }
         coachJob?.cancel()
         coachJob = viewModelScope.launch {
             val currentSnapshot = _state.value.snapshot
@@ -178,33 +248,72 @@ class InsightsViewModel(app: Application) : AndroidViewModel(app) {
             val historySnapshot = _state.value.coachMessages.map { msg ->
                 content(msg.role) { text(msg.text) }
             }
-            val (activeReminders, takenToday) = withContext(Dispatchers.IO) {
-                val reminders = medicineRepo.getReminders()
-                val active = reminders.count { it.enabled }
-                val taken = reminders.count { it.takenToday }
-                active to taken
+            val userMsg = CoachMessage(
+                role = "user",
+                text = promptText,
+                mode = currentMode,
+                attachedBitmap = bitmap
+            )
+
+            // Add the user's message immediately so chat feels responsive while streaming
+            _state.update { current ->
+                current.copy(
+                    coachMessages = current.coachMessages + userMsg,
+                    coachState = GeminiCoachUiState.Loading,
+                    attachedCoachBitmap = null,
+                    attachmentError = null
+                )
             }
 
-            _state.update { it.copy(coachState = GeminiCoachUiState.Loading, attachedCoachBitmap = null) }
+            val medContext = withContext(Dispatchers.IO) {
+                val reminders = medicineRepo.getReminders()
+                val bills = medicineRepo.getBills()
+                val active = reminders.count { it.enabled }
+                val taken = reminders.count { it.takenToday }
+                val reminderSummary = reminders.take(8).joinToString("; ") { rem ->
+                    val status = when {
+                        !rem.enabled -> "paused"
+                        rem.takenToday -> "taken"
+                        else -> "due"
+                    }
+                    "${rem.medicineName} ${rem.dosage} @ ${rem.time} ($status)"
+                }.ifBlank { "none scheduled" }
+                val totalBills = bills.sumOf { it.amountInr }
+                val recentBillsSummary = bills.take(3).joinToString("; ") { b ->
+                    "${b.title} (${b.category}, INR ${String.format(Locale.US, "%.0f", b.amountInr)})"
+                }
+                val extra = buildString {
+                    appendLine("- Medicine schedule: $reminderSummary")
+                    appendLine("- Logged medical bills: ${bills.size} totaling INR ${String.format(Locale.US, "%.0f", totalBills)}")
+                    if (recentBillsSummary.isNotBlank()) {
+                        appendLine("- Recent bills: $recentBillsSummary")
+                    }
+                }
+                Triple(active, taken, extra)
+            }
+
             try {
                 val reply = geminiCoach.streamCoachReply(
                     snapshot = currentSnapshot,
                     report = currentReport,
-                    activeRemindersCount = activeReminders,
-                    takenTodayCount = takenToday,
+                    activeRemindersCount = medContext.first,
+                    takenTodayCount = medContext.second,
                     history = historySnapshot,
                     userQuestion = promptText,
                     mode = currentMode,
                     attachedBitmap = bitmap,
+                    extraContext = medContext.third,
                     onPartialReply = { partial ->
                         _state.update { it.copy(coachState = GeminiCoachUiState.Streaming(partial)) }
                     }
                 )
                 _state.update { current ->
                     current.copy(
-                        coachMessages = current.coachMessages +
-                            CoachMessage(role = "user", text = promptText) +
-                            CoachMessage(role = "model", text = reply),
+                        coachMessages = current.coachMessages + CoachMessage(
+                            role = "model",
+                            text = reply,
+                            mode = currentMode
+                        ),
                         coachState = GeminiCoachUiState.Success(reply)
                     )
                 }
@@ -228,14 +337,52 @@ class InsightsViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun retryLastCoachPrompt() {
+        val lastUser = _state.value.coachMessages.lastOrNull { it.role == "user" } ?: return
+        // Avoid duplicating the user message on retry by popping the failed trailing user turn if un-answered
+        val messages = _state.value.coachMessages
+        if (messages.lastOrNull()?.id == lastUser.id) {
+            _state.update { it.copy(coachMessages = messages.dropLast(1)) }
+        }
+        askCoach(rawQuestion = lastUser.text, bitmap = lastUser.attachedBitmap)
+    }
+
     fun clearCoachChat() {
         coachJob?.cancel()
+        coachJob = null
         _state.update {
             it.copy(
                 coachMessages = emptyList(),
-                coachState = GeminiCoachUiState.Idle
+                coachState = GeminiCoachUiState.Idle,
+                attachedCoachBitmap = null,
+                attachmentError = null
             )
         }
+    }
+
+    private fun decodeScaledBitmapFromUri(uri: Uri, maxEdgePx: Int): Bitmap? {
+        val resolver = getApplication<Application>().contentResolver
+        return runCatching {
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            resolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, boundsOpts)
+            }
+            val srcW = boundsOpts.outWidth
+            val srcH = boundsOpts.outHeight
+            var sampleSize = 1
+            if (srcW > 0 && srcH > 0) {
+                var halfW = srcW / 2
+                var halfH = srcH / 2
+                while ((halfW / sampleSize) >= maxEdgePx && (halfH / sampleSize) >= maxEdgePx) {
+                    sampleSize *= 2
+                }
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val decoded = resolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOpts)
+            } ?: return@runCatching null
+            GeminiWellnessCoach.downscaleBitmap(decoded, maxEdgePx)
+        }.getOrNull()
     }
 
     private suspend fun loadInsights(allowAiRefinement: Boolean) {

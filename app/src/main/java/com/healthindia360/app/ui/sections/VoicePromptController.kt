@@ -93,6 +93,15 @@ internal class VoicePromptState(
         isListening = false
     }
 
+    fun toggleTapToSpeak(): Boolean {
+        return if (isListening) {
+            finishHoldToSpeak()
+            false
+        } else {
+            beginHoldToSpeak()
+        }
+    }
+
     fun dismissRationale() {
         showRationaleDialog = false
     }

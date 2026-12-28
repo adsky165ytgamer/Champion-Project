@@ -105,63 +105,85 @@ object DeterministicInsightsEngine {
         val sleepMin = max(0, snapshot.sleepMinutes)
 
         val candidates = mutableListOf<Pair<Int, InsightRecommendation>>()
+        val waterRatio = (waterMl.toFloat() / waterGoal.toFloat()).coerceIn(0f, 1f)
+        val stepsRatio = (stepsTotal.toFloat() / stepsGoal.toFloat()).coerceIn(0f, 1f)
+        val exerciseRatio = (exMin.toFloat() / exGoal.toFloat()).coerceIn(0f, 1f)
+        val sleepRatio = (snapshot.sleepRoundedHalfHours / sleepGoalHr).toFloat().coerceIn(0f, 1f)
 
         val waterRem = max(0, waterGoal - waterMl)
         if (waterMl == 0) {
             candidates += (100 - scores.water + 5) to InsightRecommendation(
                 id = "rec_water_start",
                 pillar = WellnessPillar.WATER,
-                title = "Start hydration early",
-                guidance = "Log your first 250 ml glass toward today's $waterGoal ml target.",
+                title = "Kick off hydration early",
+                guidance = "Drink your first 250–300 ml glass now to kick-start metabolism and alertness toward $waterGoal ml.",
                 actionLabel = "Log Water",
                 targetTab = WellnessPillar.WATER.targetTab,
-                priority = 1
+                priority = 1,
+                impactLabel = "0 / $waterGoal ml",
+                whyNote = "Early hydration boosts morning focus and sets up steady intake.",
+                coachPrompt = "Build a simple hourly hydration schedule table to hit my $waterGoal ml water goal today without waking up at night.",
+                progressRatio = waterRatio
             )
         } else if (waterRem > 0) {
             val glassesLeft = max(1, (waterRem + 249) / 250)
             candidates += (100 - scores.water) to InsightRecommendation(
                 id = "rec_water_topup",
                 pillar = WellnessPillar.WATER,
-                title = "Stay on pace with water",
-                guidance = "$waterRem ml remaining ($glassesLeft glasses) to hit your $waterGoal ml goal.",
+                title = "Pace remaining hydration",
+                guidance = "$waterRem ml left (~$glassesLeft glasses) to hit $waterGoal ml. Space sips evenly before dinner.",
                 actionLabel = "Log Water",
                 targetTab = WellnessPillar.WATER.targetTab,
-                priority = 1
+                priority = 1,
+                impactLabel = "$waterMl / $waterGoal ml",
+                whyNote = "Steady sipping keeps energy even and supports medicine absorption.",
+                coachPrompt = "I'm at $waterMl / $waterGoal ml water today. Give me a practical hydration pacing table for the rest of the day.",
+                progressRatio = waterRatio
             )
         }
 
         if (sleepMin == 0) {
             val avgNote = if (snapshot.sleepSevenDayAvgHalfHours > 0.0) {
-                String.format(Locale.US, " Your 7-day average is %.1f hr.", snapshot.sleepSevenDayAvgHalfHours)
+                String.format(Locale.US, " 7-day avg: %.1f hr.", snapshot.sleepSevenDayAvgHalfHours)
             } else ""
             candidates += (100 - scores.sleep + 3) to InsightRecommendation(
                 id = "rec_sleep_log",
                 pillar = WellnessPillar.SLEEP,
-                title = "Log last night's rest",
+                title = "Log last night's recovery",
                 guidance = String.format(
                     Locale.US,
-                    "Record bedtime and wake-up to track recovery against your %.1f hr goal.%s",
+                    "Add bedtime and wake-up against your %.1f hr goal so readiness reflects your true recovery.%s",
                     sleepGoalHr,
                     avgNote
                 ),
                 actionLabel = "Log Sleep",
                 targetTab = WellnessPillar.SLEEP.targetTab,
-                priority = 2
+                priority = 2,
+                impactLabel = String.format(Locale.US, "Goal %.1f hr", sleepGoalHr),
+                whyNote = "Sleep drives 25% of your readiness score and workout recovery.",
+                coachPrompt = "Give me a structured evening wind-down checklist and sleep timing table for a ${String.format(Locale.US, "%.1f", sleepGoalHr)} hr target.",
+                progressRatio = sleepRatio
             )
         } else if (snapshot.sleepRoundedHalfHours < sleepGoalHr - 0.5) {
+            val deficitHr = (sleepGoalHr - snapshot.sleepRoundedHalfHours).coerceAtLeast(0.5)
             candidates += (100 - scores.sleep) to InsightRecommendation(
                 id = "rec_sleep_debt",
                 pillar = WellnessPillar.SLEEP,
-                title = "Prioritize recovery tonight",
+                title = "Recover sleep deficit tonight",
                 guidance = String.format(
                     Locale.US,
-                    "Logged %.1f hr vs %.1f hr goal. Aim to wind down 30 minutes earlier.",
+                    "You slept %.1f hr vs %.1f hr goal (-%.1f hr). Dim screens and start winding down 30 min earlier.",
                     snapshot.sleepRoundedHalfHours,
-                    sleepGoalHr
+                    sleepGoalHr,
+                    deficitHr
                 ),
                 actionLabel = "Sleep Settings",
                 targetTab = WellnessPillar.SLEEP.targetTab,
-                priority = 2
+                priority = 2,
+                impactLabel = String.format(Locale.US, "%.1f / %.1f hr", snapshot.sleepRoundedHalfHours, sleepGoalHr),
+                whyNote = "Closing even 30 minutes of sleep debt improves focus and readiness.",
+                coachPrompt = "I slept ${String.format(Locale.US, "%.1f", snapshot.sleepRoundedHalfHours)} hr vs my ${String.format(Locale.US, "%.1f", sleepGoalHr)} hr goal. Create a tonight recovery plan table.",
+                progressRatio = sleepRatio
             )
         }
 
@@ -170,21 +192,30 @@ object DeterministicInsightsEngine {
             candidates += (100 - scores.steps + 2) to InsightRecommendation(
                 id = "rec_steps_start",
                 pillar = WellnessPillar.STEPS,
-                title = "Take a short walk break",
-                guidance = "Add a quick 1,000-step walk to kick off your $stepsGoal step daily target.",
+                title = "Start with a brisk 10-min walk",
+                guidance = "A quick 1,000-step walk after a meal wakes up circulation and launches your $stepsGoal step goal.",
                 actionLabel = "Add Steps",
                 targetTab = WellnessPillar.STEPS.targetTab,
-                priority = 3
+                priority = 3,
+                impactLabel = "0 / $stepsGoal steps",
+                whyNote = "Post-meal light walking helps glucose balance and daily momentum.",
+                coachPrompt = "Create a realistic 3-slot daily walking schedule table to help me reach $stepsGoal steps.",
+                progressRatio = stepsRatio
             )
         } else if (stepsRem > 0) {
+            val estMins = max(5, ((stepsRem / 100.0)).toInt())
             candidates += (100 - scores.steps) to InsightRecommendation(
                 id = "rec_steps_finish",
                 pillar = WellnessPillar.STEPS,
-                title = "Close the step gap",
-                guidance = "$stepsRem steps left to reach $stepsGoal. A brisk 10-minute walk adds roughly 1,000 steps.",
+                title = "Close the remaining step gap",
+                guidance = "$stepsRem steps left (~$estMins min brisk walk) to reach $stepsGoal steps today.",
                 actionLabel = "Add Steps",
                 targetTab = WellnessPillar.STEPS.targetTab,
-                priority = 3
+                priority = 3,
+                impactLabel = "$stepsTotal / $stepsGoal",
+                whyNote = "Short evening walks close step gaps without heavy fatigue.",
+                coachPrompt = "I have $stepsTotal / $stepsGoal steps today ($stepsRem left). Suggest practical ways and time blocks in a table to finish strong.",
+                progressRatio = stepsRatio
             )
         }
 
@@ -193,25 +224,33 @@ object DeterministicInsightsEngine {
             candidates += (100 - scores.exercise + 1) to InsightRecommendation(
                 id = "rec_exercise_start",
                 pillar = WellnessPillar.EXERCISE,
-                title = "Schedule an active session",
-                guidance = "Log $exGoal minutes of movement or run a saved routine with hydration checkpoints.",
+                title = "Fit in a focused movement block",
+                guidance = "Aim for $exGoal min of structured movement or a guided routine with hydration checkpoints.",
                 actionLabel = "Log Exercise",
                 targetTab = WellnessPillar.EXERCISE.targetTab,
-                priority = 3
+                priority = 3,
+                impactLabel = "0 / $exGoal min",
+                whyNote = "Even 15–30 minutes of deliberate movement lifts readiness rapidly.",
+                coachPrompt = "Design a structured $exGoal-minute low-impact workout & hydration routine table based on my current readiness.",
+                progressRatio = exerciseRatio
             )
         } else if (exRem > 0 || snapshot.routineCount == 0) {
             candidates += (100 - scores.exercise) to InsightRecommendation(
                 id = "rec_exercise_routine",
                 pillar = WellnessPillar.EXERCISE,
-                title = "Pair movement with hydration",
+                title = "Complete movement & routine lock-in",
                 guidance = if (exRem > 0) {
-                    "$exRem min left for your $exGoal min target. Save a routine to track water checkpoints."
+                    "$exRem min left to finish your $exGoal min goal. Pair light mobility or cardio with 250 ml water."
                 } else {
-                    "Save your session as a routine to keep hydration checkpoints consistent."
+                    "Turn today's workout into a repeatable routine with built-in water checkpoints."
                 },
                 actionLabel = "Open Exercise",
                 targetTab = WellnessPillar.EXERCISE.targetTab,
-                priority = 3
+                priority = 3,
+                impactLabel = "$exMin / $exGoal min",
+                whyNote = "Repeatable routines reduce decision fatigue on busy days.",
+                coachPrompt = "I've done $exMin / $exGoal min exercise today. Build a balanced follow-up cooldown & recovery table.",
+                progressRatio = exerciseRatio
             )
         }
 
@@ -225,30 +264,42 @@ object DeterministicInsightsEngine {
                 InsightRecommendation(
                     id = "rec_all_balanced",
                     pillar = WellnessPillar.EXERCISE,
-                    title = "All four targets reached",
-                    guidance = "Water, steps, exercise, and sleep are on target today. Keep the steady rhythm tomorrow.",
+                    title = "All four pillars on target",
+                    guidance = "Hydration, steps, exercise, and sleep are balanced today. Keep your evening rhythm steady.",
                     actionLabel = "View Exercise",
                     targetTab = WellnessPillar.EXERCISE.targetTab,
-                    priority = 1
+                    priority = 1,
+                    impactLabel = "4 / 4 goals hit",
+                    whyNote = "Consistency across consecutive days drives sustainable readiness.",
+                    coachPrompt = "All 4 daily health goals are complete! Build a light maintenance & recovery plan table for tomorrow.",
+                    progressRatio = 1f
                 ),
                 InsightRecommendation(
                     id = "rec_hydrate_maintain",
                     pillar = WellnessPillar.WATER,
-                    title = "Maintain evening hydration",
-                    guidance = "Sip small amounts through the evening without disrupting your bedtime window.",
+                    title = "Protect tonight's sleep & hydration",
+                    guidance = "Switch to light sips in the final hour before bed so recovery stays uninterrupted.",
                     actionLabel = "Water Log",
                     targetTab = WellnessPillar.WATER.targetTab,
-                    priority = 2
+                    priority = 2,
+                    impactLabel = "$waterMl / $waterGoal ml",
+                    whyNote = "Tapering fluids late prevents nighttime sleep disruptions.",
+                    coachPrompt = "Compare morning vs evening hydration habits and give me an optimal cutoff table for better sleep.",
+                    progressRatio = waterRatio
                 )
             )
             ordered.size == 1 -> ordered + InsightRecommendation(
                 id = "rec_sleep_consistency",
                 pillar = WellnessPillar.SLEEP,
-                title = "Keep a consistent sleep window",
-                guidance = "Steady bedtime and wake-up times help lock in your 7-day sleep average.",
+                title = "Lock in a steady sleep window",
+                guidance = "Keeping bedtime and wake-up within 30 minutes stabilizes your 7-day readiness trend.",
                 actionLabel = "View Sleep",
                 targetTab = WellnessPillar.SLEEP.targetTab,
-                priority = 2
+                priority = 2,
+                impactLabel = snapshot.sleepConsistencyLabel,
+                whyNote = "Regular circadian timing boosts deep sleep quality.",
+                coachPrompt = "Give me a practical 7-day sleep consistency plan table tailored to my ${String.format(Locale.US, "%.1f", snapshot.sleepSevenDayAvgHalfHours)} hr average.",
+                progressRatio = sleepRatio
             )
             else -> ordered
         }

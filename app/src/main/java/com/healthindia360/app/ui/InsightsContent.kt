@@ -26,7 +26,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -56,6 +55,7 @@ import com.healthindia360.app.R
 import com.healthindia360.app.ui.components.HeroReadinessCard
 import com.healthindia360.app.ui.components.InsightActionCard
 import com.healthindia360.app.ui.components.SevenDayBalanceStrip
+import com.healthindia360.app.ui.components.StructuredAiResponse
 import com.projectdown.stack.adaptive.AdaptiveUiSpec
 import com.projectdown.stack.optimizer.AnimationBudget
 
@@ -249,6 +249,7 @@ fun InsightsContent(
                                 recommendation = rec,
                                 isLargeFontScale = adaptiveSpec.isLargeFontScale,
                                 onAction = onNavigateToTab,
+                                onAskCoach = { vm.askCoachAboutRecommendation(it) },
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -263,26 +264,18 @@ fun InsightsContent(
                         InsightActionCard(
                             recommendation = rec,
                             isLargeFontScale = adaptiveSpec.isLargeFontScale,
-                            onAction = onNavigateToTab
+                            onAction = onNavigateToTab,
+                            onAskCoach = { vm.askCoachAboutRecommendation(it) }
                         )
                     }
                 }
             }
 
             // Interactive Multi-Turn Gemini Wellness Coach with Modes, Multimodal Attachments & Structured Tables
-            val context = androidx.compose.ui.platform.LocalContext.current
             val imagePickerLauncher = rememberLauncherForActivityResult(
                 androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()
             ) { uri ->
-                if (uri != null) {
-                    val bitmap = runCatching {
-                        val stream = context.contentResolver.openInputStream(uri)
-                        android.graphics.BitmapFactory.decodeStream(stream)
-                    }.getOrNull()
-                    if (bitmap != null) {
-                        vm.setAttachedCoachBitmap(bitmap)
-                    }
-                }
+                vm.attachImageFromUri(uri)
             }
 
             Card(
@@ -393,7 +386,7 @@ fun InsightsContent(
                                         verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Text(
-                                            if (isUser) "You" else "Gemini Coach (${if (state.coachMode == com.healthindia360.app.ai.CoachModelMode.SMART) "Smart" else "Standard"})",
+                                            if (isUser) "You" else "Gemini Coach (${msg.mode.badgeLabel})",
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.SemiBold,
                                             color = if (isUser) {
@@ -402,7 +395,16 @@ fun InsightsContent(
                                                 MaterialTheme.colorScheme.primary
                                             }
                                         )
-                                        StructuredMessageText(text = msg.text, isUser = isUser)
+                                        if (msg.attachedBitmap != null) {
+                                            androidx.compose.foundation.Image(
+                                                bitmap = msg.attachedBitmap.asImageBitmap(),
+                                                contentDescription = "Attached photo",
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(max = 160.dp)
+                                            )
+                                        }
+                                        StructuredAiResponse(markdown = msg.text, isUser = isUser)
                                     }
                                 }
                             }
@@ -438,7 +440,7 @@ fun InsightsContent(
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.primary
                                     )
-                                    StructuredMessageText(text = coach.text, isUser = false)
+                                    StructuredAiResponse(markdown = coach.text, isUser = false)
                                 }
                             }
                         }
@@ -515,7 +517,7 @@ fun InsightsContent(
                             modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
-                                Icons.Filled.Star,
+                                painter = painterResource(R.drawable.ic_photo_library),
                                 contentDescription = "Attach photo or report",
                                 tint = MaterialTheme.colorScheme.primary
                             )
@@ -580,85 +582,6 @@ fun InsightsContent(
             }
 
             Spacer(Modifier.height(24.dp))
-        }
-    }
-}
-
-@Composable
-fun StructuredMessageText(text: String, isUser: Boolean) {
-    val lines = text.lines()
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        var inTable = false
-        val tableRows = mutableListOf<List<String>>()
-
-        lines.forEach { rawLine ->
-            val line = rawLine.trim()
-            if (line.startsWith("|") && line.endsWith("|")) {
-                inTable = true
-                val cells = line.split("|").map { it.trim() }.filter { it.isNotEmpty() }
-                if (cells.isNotEmpty() && !cells.all { it.contains("---") }) {
-                    tableRows.add(cells)
-                }
-            } else {
-                if (inTable && tableRows.isNotEmpty()) {
-                    TableCard(rows = tableRows, isUser = isUser)
-                    tableRows.clear()
-                    inTable = false
-                }
-                if (line.isNotEmpty()) {
-                    val formatted = when {
-                        line.startsWith("### ") -> line.removePrefix("### ").trim()
-                        line.startsWith("## ") -> line.removePrefix("## ").trim()
-                        line.startsWith("# ") -> line.removePrefix("# ").trim()
-                        line.startsWith("* ") || line.startsWith("- ") -> "• " + line.substring(2).trim()
-                        else -> line
-                    }
-                    val isHeading = line.startsWith("#")
-                    Text(
-                        text = formatted,
-                        style = if (isHeading) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium,
-                        fontWeight = if (isHeading || line.startsWith("*") || line.startsWith("-")) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (isUser) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        }
-                    )
-                }
-            }
-        }
-        if (inTable && tableRows.isNotEmpty()) {
-            TableCard(rows = tableRows, isUser = isUser)
-        }
-    }
-}
-
-@Composable
-fun TableCard(rows: List<List<String>>, isUser: Boolean) {
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = if (isUser) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer
-        ),
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
-    ) {
-        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            rows.forEachIndexed { idx, row ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    row.forEach { cell ->
-                        Text(
-                            text = cell,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = if (idx == 0) FontWeight.Bold else FontWeight.Normal,
-                            color = if (isUser) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f).padding(horizontal = 4.dp)
-                        )
-                    }
-                }
-            }
         }
     }
 }

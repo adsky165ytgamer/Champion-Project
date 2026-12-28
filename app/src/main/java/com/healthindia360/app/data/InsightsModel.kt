@@ -68,7 +68,11 @@ data class InsightRecommendation(
     val guidance: String,
     val actionLabel: String,
     val targetTab: Int,
-    val priority: Int
+    val priority: Int,
+    val impactLabel: String = "",
+    val whyNote: String = "",
+    val coachPrompt: String = "",
+    val progressRatio: Float = 0f
 )
 
 data class InsightsReport(

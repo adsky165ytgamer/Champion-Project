@@ -345,8 +345,10 @@ fun InsightActionCard(
     recommendation: InsightRecommendation,
     isLargeFontScale: Boolean,
     onAction: (Int) -> Unit,
+    onAskCoach: ((InsightRecommendation) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val colors = MaterialTheme.colorScheme
     val iconRes = when (recommendation.pillar) {
         WellnessPillar.WATER -> R.drawable.ic_nav_water
         WellnessPillar.STEPS -> R.drawable.ic_nav_steps
@@ -356,7 +358,7 @@ fun InsightActionCard(
 
     Card(
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+            containerColor = colors.surfaceContainerHigh
         ),
         shape = HeroShapeAlt,
         modifier = modifier
@@ -376,8 +378,8 @@ fun InsightActionCard(
             ) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    color = colors.primaryContainer,
+                    contentColor = colors.onPrimaryContainer,
                     modifier = Modifier.size(40.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -389,13 +391,32 @@ fun InsightActionCard(
                     }
                 }
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        recommendation.pillar.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            recommendation.pillar.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.primary,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                        if (recommendation.impactLabel.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = colors.secondaryContainer
+                            ) {
+                                Text(
+                                    recommendation.impactLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.onSecondaryContainer,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
                     Text(
                         recommendation.title,
                         style = MaterialTheme.typography.titleMedium,
@@ -406,18 +427,55 @@ fun InsightActionCard(
                 }
             }
 
+            if (recommendation.progressRatio > 0f || recommendation.impactLabel.isNotBlank()) {
+                LinearProgressIndicator(
+                    progress = { recommendation.progressRatio.coerceIn(0f, 1f) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(CircleShape)
+                )
+            }
+
             Text(
                 recommendation.guidance,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = if (isLargeFontScale) 4 else 2,
+                color = colors.onSurface,
+                maxLines = if (isLargeFontScale) 5 else 3,
                 overflow = TextOverflow.Ellipsis
             )
 
+            if (recommendation.whyNote.isNotBlank()) {
+                Text(
+                    recommendation.whyNote,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                if (onAskCoach != null) {
+                    androidx.compose.material3.OutlinedButton(
+                        onClick = { onAskCoach(recommendation) },
+                        shape = RoundedCornerShape(24.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Icon(
+                            painterResource(R.drawable.ic_nav_insights),
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Ask Coach", maxLines = 1)
+                    }
+                }
                 FilledTonalButton(
                     onClick = { onAction(recommendation.targetTab) },
                     shape = RoundedCornerShape(24.dp),

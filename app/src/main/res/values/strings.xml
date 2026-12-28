@@ -14,5 +14,15 @@
     <string name="insights_voice_rationale_body">Hold the mic button anytime to dictate a health question. Audio is processed only when you hold to speak.</string>
     <string name="insights_voice_allow_button">Allow mic</string>
     <string name="insights_voice_unavailable">Voice recognition is unavailable on this device.</string>
-    <string name="insights_voice_permission_denied">Microphone permission is needed to use hold-to-speak.</string>
+    <string name="insights_voice_permission_denied">Microphone permission is needed to use voice prompts.</string>
+    <string name="coach_header_title">AI Health Coach</string>
+    <string name="coach_mode_standard_label">Standard</string>
+    <string name="coach_mode_smart_label">Smart</string>
+    <string name="coach_attach_gallery">Attach photo from gallery</string>
+    <string name="coach_attach_camera">Take a photo</string>
+    <string name="coach_remove_attachment">Remove attached photo</string>
+    <string name="coach_photo_attached_label">Photo ready for analysis</string>
+    <string name="coach_composer_placeholder">Ask about doses, sleep, meals, or attach a photo</string>
+    <string name="coach_stop_generating">Stop</string>
+    <string name="recommendations_ask_coach">Ask Coach</string>
 </resources>

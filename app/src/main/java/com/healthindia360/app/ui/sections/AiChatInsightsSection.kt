@@ -1,17 +1,22 @@
 package com.healthindia360.app.ui.sections
 
+import android.graphics.Bitmap
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,59 +33,62 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ContainedLoadingIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.healthindia360.app.R
-import com.healthindia360.app.data.DailyWellnessSnapshot
+import com.healthindia360.app.ai.CoachModelMode
 import com.healthindia360.app.data.InsightRecommendation
 import com.healthindia360.app.data.ReadinessFormatter
-import com.healthindia360.app.data.ReadinessPipeline
-import com.healthindia360.app.data.ReadinessResult
-import com.healthindia360.app.data.SleepMath
+import com.healthindia360.app.data.WellnessPillar
 import com.healthindia360.app.ui.CoachMessage
 import com.healthindia360.app.ui.GeminiCoachUiState
 import com.healthindia360.app.ui.InsightsViewModel
 import com.healthindia360.app.ui.MedicineUiState
 import com.healthindia360.app.ui.components.ActionPill
 import com.healthindia360.app.ui.components.ScreenAuraHeader
+import com.healthindia360.app.ui.components.StructuredAiResponse
 import com.healthindia360.app.ui.theme.HealthHaptics
 import com.healthindia360.app.ui.theme.HealthSpacing
 import com.healthindia360.app.ui.theme.KpiNumericStyle
@@ -90,19 +98,16 @@ import com.healthindia360.app.ui.theme.expressivePress
 import com.healthindia360.app.ui.theme.semanticColors
 import com.projectdown.stack.adaptive.AdaptiveUiSpec
 import com.projectdown.stack.adaptive.DownEdgeToEdgePolicy.downSingleImeComposerPadding
-import com.projectdown.stack.adaptive.DownEdgeToEdgePolicy.downSingleSheetPadding
 import com.projectdown.stack.ui.DownAuroraProgressBar
 import com.projectdown.stack.ui.auroraMeshBackground
-import com.projectdown.stack.ui.downIdleCardColor
-import java.text.NumberFormat
 import java.util.Locale
 
 /**
- * Authoritative clinical AI Insights Section:
- * - Visible `Doses` / `Active` / `Bills` quick summary tiles
- * - Structured **Your Activity Table** sheet backed by `ReadinessResult` & `DailyWellnessSnapshot`
- * - Slim capsule composer with hold-to-speak voice input and single-owner IME padding
- * - Optional integrated bottom navigation pill docked seamlessly under the composer
+ * Authoritative clinical AI Insights & Multimodal Coach Section:
+ * - Quick daily context tiles (`Doses`, `Active`, `Bills`) + **Your Activity Table** sheet
+ * - Personalized Recommendations with metric progress, rationale, tracker jump & "Ask Coach" deep-dive
+ * - Interactive AI Health Coach with **Standard / Smart** mode switching, structured Markdown & Tables
+ * - Slim multimodal composer supporting Gallery photos, Camera capture, Tap/Hold voice dictation, and single-owner IME padding
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -119,22 +124,41 @@ fun AiChatInsightsSection(
     val semantics = MaterialTheme.semanticColors
     val view = LocalView.current
     val hapticsEnabled = LocalHapticsEnabled.current
+    val scrollState = rememberScrollState()
 
     var promptInput by rememberSaveable { mutableStateOf("") }
     var expandSummary by rememberSaveable { mutableStateOf(false) }
     var showReadinessTableSheet by rememberSaveable { mutableStateOf(false) }
 
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            HealthHaptics.confirm(view, hapticsEnabled)
+            vm.attachImageFromUri(uri)
+        }
+    }
+
+    val cameraPreviewLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicturePreview()
+    ) { bitmap ->
+        if (bitmap != null) {
+            HealthHaptics.confirm(view, hapticsEnabled)
+            vm.setAttachedCoachBitmap(bitmap)
+        }
+    }
+
     val voiceState = rememberVoicePromptState { captured ->
         val cleaned = captured.trim()
         if (cleaned.isNotEmpty()) {
-            promptInput = cleaned
+            promptInput = if (promptInput.isBlank()) cleaned else "${promptInput.trim()} $cleaned"
         }
     }
 
     val isRefreshing = state.isRefreshing || state.isGeminiInsightsLoading
-    val isAiActive = isRefreshing ||
-        state.coachState is GeminiCoachUiState.Loading ||
+    val isCoachBusy = state.coachState is GeminiCoachUiState.Loading ||
         state.coachState is GeminiCoachUiState.Streaming
+    val isAiActive = isRefreshing || isCoachBusy
 
     var wasRefreshing by remember { mutableStateOf(false) }
     LaunchedEffect(isRefreshing) {
@@ -146,6 +170,13 @@ fun AiChatInsightsSection(
             }
         }
         wasRefreshing = isRefreshing
+    }
+
+    // Smoothly scroll conversation into view when a new message or stream begins
+    LaunchedEffect(state.coachMessages.size, state.coachState is GeminiCoachUiState.Loading) {
+        if (state.coachMessages.isNotEmpty() || state.coachState is GeminiCoachUiState.Loading) {
+            scrollState.animateScrollTo(scrollState.maxValue)
+        }
     }
 
     DisposableEffect(vm) {
@@ -162,7 +193,7 @@ fun AiChatInsightsSection(
             modifier = Modifier
                 .weight(1f)
                 .widthIn(max = 860.dp)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(horizontal = HealthSpacing.Lg, vertical = HealthSpacing.Md),
             verticalArrangement = Arrangement.spacedBy(HealthSpacing.Md)
         ) {
@@ -203,7 +234,7 @@ fun AiChatInsightsSection(
                 )
             }
 
-            // Focal summary & readiness card with vibrant aurora mesh + structured Readiness Table trigger
+            // Focal Readiness Hero Card + Your Activity Table sheet trigger
             val readinessRatio = (state.readinessResult.score / 100f).coerceIn(0f, 1f)
             Column(
                 modifier = Modifier
@@ -291,9 +322,13 @@ fun AiChatInsightsSection(
                             .fillMaxWidth()
                             .padding(vertical = 4.dp)
                     ) {
-                        ContainedLoadingIndicator(modifier = Modifier.size(40.dp))
+                        ContainedLoadingIndicator(modifier = Modifier.size(36.dp))
                         Text(
-                            text = "Analyzing your daily health context…",
+                            text = if (isCoachBusy) {
+                                "${state.coachMode.title} AI is crafting a structured reply…"
+                            } else {
+                                "Analyzing your daily health context…"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant
                         )
@@ -307,49 +342,21 @@ fun AiChatInsightsSection(
                 Text(
                     text = summaryText,
                     style = MaterialTheme.typography.bodyMedium,
+                    lineHeight = 21.sp,
                     color = colors.onSurface,
                     maxLines = if (expandSummary) Int.MAX_VALUE else 3,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.testTag("insights_summary_text")
                 )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (summaryText.length > 120) {
-                        TextButton(
-                            onClick = { expandSummary = !expandSummary },
-                            modifier = Modifier
-                                .heightIn(min = HealthSpacing.TouchTarget)
-                                .testTag("insights_summary_expand_button")
-                        ) {
-                            Text(if (expandSummary) "Show less" else "Read more")
-                        }
-                    } else {
-                        Spacer(Modifier.size(1.dp))
-                    }
-
-                    if (state.coachMessages.isNotEmpty()) {
-                        OutlinedButton(
-                            onClick = {
-                                promptInput = ""
-                                vm.clearCoachChat()
-                            },
-                            shapes = ButtonDefaults.shapes(),
-                            modifier = Modifier
-                                .heightIn(min = HealthSpacing.TouchTarget)
-                                .testTag("insights_clear_chat_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Delete,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.size(4.dp))
-                            Text("Clear chat")
-                        }
+                if (summaryText.length > 120) {
+                    TextButton(
+                        onClick = { expandSummary = !expandSummary },
+                        modifier = Modifier
+                            .heightIn(min = HealthSpacing.TouchTarget)
+                            .testTag("insights_summary_expand_button")
+                    ) {
+                        Text(if (expandSummary) "Show less" else "Read more")
                     }
                 }
 
@@ -379,80 +386,270 @@ fun AiChatInsightsSection(
                 }
             }
 
+            // Upgraded Actionable Recommendations
             if (state.report.recommendations.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)) {
-                    Text(
-                        text = "Recommendations (${state.report.recommendations.size})",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.onSurface
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Actionable Focus (${state.report.recommendations.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.onSurface
+                        )
+                        Text(
+                            text = "Tap Ask Coach for a plan table",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant
+                        )
+                    }
                     state.report.recommendations.forEach { rec ->
                         RecommendationCard(
                             rec = rec,
-                            onAction = { onNavigateToFitness(rec.targetTab) }
+                            onOpenTracker = {
+                                HealthHaptics.selectionTick(view, hapticsEnabled)
+                                onNavigateToFitness(rec.targetTab)
+                            },
+                            onAskCoach = {
+                                HealthHaptics.confirm(view, hapticsEnabled)
+                                vm.askCoachAboutRecommendation(rec)
+                            }
                         )
                     }
                 }
             }
 
-            if (state.coachMessages.isNotEmpty() || state.coachState is GeminiCoachUiState.Streaming || state.coachState is GeminiCoachUiState.Error) {
-                Column(
+            // AI Health Coach Studio: Mode Switcher (Standard vs Smart), Quick Prompts, & Structured Chat
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(colors.surfaceContainer)
+                    .padding(HealthSpacing.Lg)
+                    .testTag("ai_coach_studio_card"),
+                verticalArrangement = Arrangement.spacedBy(HealthSpacing.Md)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.coach_header_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.onSurface
+                        )
+                        Text(
+                            text = state.coachMode.subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant
+                        )
+                    }
+                    if (state.coachMessages.isNotEmpty() || isCoachBusy) {
+                        OutlinedButton(
+                            onClick = {
+                                HealthHaptics.selectionTick(view, hapticsEnabled)
+                                promptInput = ""
+                                vm.clearCoachChat()
+                            },
+                            shapes = ButtonDefaults.shapes(),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .heightIn(min = HealthSpacing.TouchTarget)
+                                .testTag("insights_clear_chat_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Delete,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.size(4.dp))
+                            Text("Clear", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+
+                // Segmented Standard vs Smart AI Mode Switcher
+                CoachModeSwitcher(
+                    selectedMode = state.coachMode,
+                    onSelectMode = { mode ->
+                        if (mode != state.coachMode) {
+                            HealthHaptics.selectionTick(view, hapticsEnabled)
+                            vm.setCoachMode(mode)
+                        }
+                    }
+                )
+
+                // Quick Coaching Prompts (always accessible, horizontally scrollable so it stays clean)
+                val quickPrompts = remember {
+                    listOf(
+                        "Build daily routine table" to "Build a clean, time-blocked daily routine table for water, steps, workout, and sleep based on my live snapshot.",
+                        "Compare 7-day pillars" to "Compare my 7-day Water, Steps, Exercise, and Sleep scores in a structured table and tell me my highest-leverage fix.",
+                        "Medicine & water timing" to "Create a practical timing table pairing my active medicine reminders with hydration and meals.",
+                        "15-min recovery plan" to "Suggest a concise 15-minute evening recovery plan to lift my readiness tomorrow."
+                    )
+                }
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(colors.surfaceContainer)
-                        .padding(HealthSpacing.Lg),
-                    verticalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = "Conversation",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.onSurfaceVariant
-                    )
-                    state.coachMessages.forEach { msg ->
-                        ChatBubble(message = msg)
+                    quickPrompts.forEachIndexed { idx, (label, fullPrompt) ->
+                        AssistChip(
+                            onClick = {
+                                HealthHaptics.confirm(view, hapticsEnabled)
+                                promptInput = ""
+                                vm.askCoach(fullPrompt)
+                            },
+                            label = {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1
+                                )
+                            },
+                            modifier = Modifier
+                                .heightIn(min = HealthSpacing.TouchTarget)
+                                .testTag("coach_quick_prompt_$idx")
+                        )
                     }
-                    when (val cs = state.coachState) {
-                        is GeminiCoachUiState.Streaming -> {
-                            ChatBubble(CoachMessage(role = "model", text = cs.text))
+                }
+
+                if (state.coachMessages.isEmpty() && state.coachState is GeminiCoachUiState.Idle) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = colors.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(HealthSpacing.Md),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Ask anything or attach a report / meal photo",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.onSurface
+                            )
+                            Text(
+                                text = "Switch between Standard for crisp everyday answers or Smart for deeper comparisons, structured schedules, and clean data tables.",
+                                style = MaterialTheme.typography.bodySmall,
+                                lineHeight = 18.sp,
+                                color = colors.onSurfaceVariant
+                            )
                         }
-                        is GeminiCoachUiState.Error -> {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = colors.errorContainer,
-                                modifier = Modifier.fillMaxWidth()
+                    }
+                }
+
+                state.coachMessages.forEach { msg ->
+                    ChatBubble(message = msg)
+                }
+
+                when (val cs = state.coachState) {
+                    is GeminiCoachUiState.Loading -> {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = colors.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(HealthSpacing.Md),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(HealthSpacing.Md),
-                                    verticalArrangement = Arrangement.spacedBy(HealthSpacing.Xs)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f)
                                 ) {
+                                    ContainedLoadingIndicator(modifier = Modifier.size(28.dp))
                                     Text(
-                                        text = cs.message,
+                                        text = "${state.coachMode.badgeLabel} is structuring your reply…",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = colors.onErrorContainer
+                                        color = colors.onSurfaceVariant
                                     )
-                                    TextButton(
-                                        onClick = {
-                                            val lastUser = state.coachMessages.lastOrNull { it.role == "user" }?.text
-                                            if (!lastUser.isNullOrBlank()) vm.askCoach(lastUser)
-                                        }
-                                    ) {
-                                        Text("Retry prompt")
-                                    }
+                                }
+                                TextButton(
+                                    onClick = { vm.stopCoachStreaming() },
+                                    modifier = Modifier
+                                        .heightIn(min = HealthSpacing.TouchTarget)
+                                        .testTag("gemini_coach_stop_button")
+                                ) {
+                                    Text(stringResource(R.string.coach_stop_generating))
                                 }
                             }
                         }
-                        else -> Unit
                     }
+
+                    is GeminiCoachUiState.Streaming -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ChatBubble(
+                                message = CoachMessage(
+                                    role = "model",
+                                    text = cs.text,
+                                    mode = state.coachMode
+                                )
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                TextButton(
+                                    onClick = { vm.stopCoachStreaming() },
+                                    modifier = Modifier
+                                        .heightIn(min = HealthSpacing.TouchTarget)
+                                        .testTag("gemini_coach_stop_button")
+                                ) {
+                                    Text(stringResource(R.string.coach_stop_generating))
+                                }
+                            }
+                        }
+                    }
+
+                    is GeminiCoachUiState.Error -> {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = colors.errorContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("gemini_coach_error")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(HealthSpacing.Md),
+                                verticalArrangement = Arrangement.spacedBy(HealthSpacing.Xs)
+                            ) {
+                                Text(
+                                    text = cs.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.onErrorContainer
+                                )
+                                TextButton(
+                                    onClick = { vm.retryLastCoachPrompt() },
+                                    modifier = Modifier.heightIn(min = HealthSpacing.TouchTarget)
+                                ) {
+                                    Text("Retry prompt")
+                                }
+                            }
+                        }
+                    }
+
+                    GeminiCoachUiState.Idle,
+                    is GeminiCoachUiState.Success -> Unit
                 }
             }
 
             Spacer(modifier = Modifier.height(HealthSpacing.Xs))
         }
 
-        // Single-owner bottom footer: slim capsule composer + optional integrated navigation pill
+        // Single-owner bottom footer: voice banner, photo preview, slim multimodal composer, & optional nav pill
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -504,16 +701,78 @@ fun AiChatInsightsSection(
                 }
             }
 
+            AnimatedVisibility(visible = state.attachmentError != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 860.dp)
+                        .padding(horizontal = HealthSpacing.Lg)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(colors.errorContainer)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = state.attachmentError.orEmpty(),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.onErrorContainer,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = { vm.clearAttachmentError() }) {
+                        Text("Dismiss")
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = state.attachedCoachBitmap != null) {
+                state.attachedCoachBitmap?.let { attached ->
+                    AttachedPhotoPreviewBar(
+                        bitmap = attached,
+                        onSelectSuggestion = { suggested ->
+                            promptInput = suggested
+                        },
+                        onRemove = {
+                            HealthHaptics.selectionTick(view, hapticsEnabled)
+                            vm.clearAttachedCoachBitmap()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 860.dp)
+                            .padding(horizontal = HealthSpacing.Lg)
+                    )
+                }
+            }
+
             IntegratedComposerBar(
                 promptInput = promptInput,
+                hasAttachedPhoto = state.attachedCoachBitmap != null,
                 isListening = voiceState.isListening,
                 onPromptChange = { promptInput = it },
+                onPickPhoto = {
+                    HealthHaptics.selectionTick(view, hapticsEnabled)
+                    photoPickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
+                onTakePhoto = {
+                    HealthHaptics.selectionTick(view, hapticsEnabled)
+                    cameraPreviewLauncher.launch(null)
+                },
                 onSendClick = {
                     val trimmed = promptInput.trim()
-                    if (trimmed.isNotEmpty()) {
+                    if (trimmed.isNotEmpty() || state.attachedCoachBitmap != null) {
                         HealthHaptics.confirm(view, hapticsEnabled)
                         promptInput = ""
                         vm.askCoach(trimmed)
+                    }
+                },
+                onVoiceToggle = {
+                    val started = voiceState.toggleTapToSpeak()
+                    if (started) {
+                        HealthHaptics.confirm(view, hapticsEnabled)
+                    } else {
+                        HealthHaptics.selectionTick(view, hapticsEnabled)
                     }
                 },
                 onVoiceStart = {
@@ -570,21 +829,166 @@ fun AiChatInsightsSection(
 }
 
 @Composable
+private fun CoachModeSwitcher(
+    selectedMode: CoachModelMode,
+    onSelectMode: (CoachModelMode) -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(CircleShape)
+            .background(colors.surfaceContainerHigh)
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        CoachModelMode.entries.forEach { mode ->
+            val selected = mode == selectedMode
+            val bg = if (selected) colors.primaryContainer else Color.Transparent
+            val fg = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant
+            val iconRes = if (mode == CoachModelMode.SMART) R.drawable.ic_nav_insights else R.drawable.ic_bolt
+            Surface(
+                shape = CircleShape,
+                color = bg,
+                onClick = { onSelectMode(mode) },
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = HealthSpacing.TouchTarget)
+                    .testTag("coach_mode_${mode.name.lowercase(Locale.US)}")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        painter = painterResource(iconRes),
+                        contentDescription = null,
+                        tint = fg,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = mode.title,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = fg,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AttachedPhotoPreviewBar(
+    bitmap: Bitmap,
+    onSelectSuggestion: (String) -> Unit,
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = colors.surfaceContainerHigh,
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = stringResource(R.string.coach_photo_attached_label),
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                    )
+                    Column {
+                        Text(
+                            text = stringResource(R.string.coach_photo_attached_label),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.onSurface
+                        )
+                        Text(
+                            text = "Tap Send or pick a quick question below",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onRemove,
+                    modifier = Modifier.testTag("gemini_coach_remove_photo")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = stringResource(R.string.coach_remove_attachment),
+                        tint = colors.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(
+                    "Explain in a table" to "Read this image and organize the key findings and takeaways into a clean comparison table.",
+                    "Check medicine details" to "Summarize the medicine name, purpose, and general timing considerations from this image.",
+                    "Meal & nutrition score" to "Estimate the nutritional balance of this meal in a table and how it fits today's wellness goals."
+                ).forEach { (chipLabel, promptText) ->
+                    AssistChip(
+                        onClick = { onSelectSuggestion(promptText) },
+                        label = { Text(chipLabel, style = MaterialTheme.typography.labelSmall) },
+                        modifier = Modifier.heightIn(min = HealthSpacing.TouchTarget)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun IntegratedComposerBar(
     promptInput: String,
+    hasAttachedPhoto: Boolean,
     isListening: Boolean,
     onPromptChange: (String) -> Unit,
+    onPickPhoto: () -> Unit,
+    onTakePhoto: () -> Unit,
     onSendClick: () -> Unit,
+    onVoiceToggle: () -> Unit,
     onVoiceStart: () -> Unit,
     onVoiceStop: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = MaterialTheme.colorScheme
-    val hasText = promptInput.isNotBlank()
+    val canSend = promptInput.isNotBlank() || hasAttachedPhoto
 
     Row(
         modifier = modifier
-            .heightIn(min = 52.dp)
+            .heightIn(min = 54.dp)
             .clip(CircleShape)
             .background(
                 if (isListening) colors.tertiaryContainer.copy(alpha = 0.45f)
@@ -595,14 +999,38 @@ private fun IntegratedComposerBar(
                 color = if (isListening) colors.tertiary else colors.outlineVariant.copy(alpha = 0.35f),
                 shape = CircleShape
             )
-            .padding(start = 18.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            .padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {
+        IconButton(
+            onClick = onPickPhoto,
+            modifier = Modifier.testTag("gemini_coach_pick_photo")
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_photo_library),
+                contentDescription = stringResource(R.string.coach_attach_gallery),
+                tint = colors.primary,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+
+        IconButton(
+            onClick = onTakePhoto,
+            modifier = Modifier.testTag("gemini_coach_take_photo")
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_camera),
+                contentDescription = stringResource(R.string.coach_attach_camera),
+                tint = colors.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+
         Box(
             modifier = Modifier
                 .weight(1f)
-                .padding(vertical = 8.dp),
+                .padding(horizontal = 4.dp, vertical = 8.dp),
             contentAlignment = Alignment.CenterStart
         ) {
             if (promptInput.isEmpty()) {
@@ -610,7 +1038,7 @@ private fun IntegratedComposerBar(
                     text = if (isListening) {
                         stringResource(R.string.insights_voice_listening)
                     } else {
-                        "Ask about doses, sleep, or bills"
+                        stringResource(R.string.coach_composer_placeholder)
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurfaceVariant,
@@ -632,19 +1060,20 @@ private fun IntegratedComposerBar(
 
         val actionBg = when {
             isListening -> colors.tertiary
-            hasText -> colors.primary
+            canSend -> colors.primary
             else -> colors.secondaryContainer
         }
         val actionTint = when {
             isListening -> colors.onTertiary
-            hasText -> colors.onPrimary
+            canSend -> colors.onPrimary
             else -> colors.onSecondaryContainer
         }
 
-        val currentSend by androidx.compose.runtime.rememberUpdatedState(onSendClick)
-        val currentVoiceStart by androidx.compose.runtime.rememberUpdatedState(onVoiceStart)
-        val currentVoiceStop by androidx.compose.runtime.rememberUpdatedState(onVoiceStop)
-        val currentHasText by androidx.compose.runtime.rememberUpdatedState(hasText)
+        val currentSend by rememberUpdatedState(onSendClick)
+        val currentVoiceToggle by rememberUpdatedState(onVoiceToggle)
+        val currentVoiceStart by rememberUpdatedState(onVoiceStart)
+        val currentVoiceStop by rememberUpdatedState(onVoiceStop)
+        val currentCanSend by rememberUpdatedState(canSend)
 
         Box(
             modifier = Modifier
@@ -655,8 +1084,10 @@ private fun IntegratedComposerBar(
                     var longPressTriggered = false
                     detectTapGestures(
                         onTap = {
-                            if (currentHasText) {
+                            if (currentCanSend) {
                                 currentSend()
+                            } else {
+                                currentVoiceToggle()
                             }
                         },
                         onLongPress = {
@@ -679,7 +1110,7 @@ private fun IntegratedComposerBar(
                 .testTag("gemini_coach_send_button"),
             contentAlignment = Alignment.Center
         ) {
-            if (hasText && !isListening) {
+            if (canSend && !isListening) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.Send,
                     contentDescription = "Send prompt (hold for voice)",
@@ -689,7 +1120,7 @@ private fun IntegratedComposerBar(
             } else {
                 Icon(
                     painter = painterResource(R.drawable.ic_mic),
-                    contentDescription = "Hold to speak",
+                    contentDescription = "Tap or hold to speak",
                     tint = actionTint,
                     modifier = Modifier.size(20.dp)
                 )
@@ -698,318 +1129,174 @@ private fun IntegratedComposerBar(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ReadinessSnapshotTableSheet(
-    readinessResult: ReadinessResult,
-    snapshot: DailyWellnessSnapshot,
-    medicineState: MedicineUiState,
-    onDismiss: () -> Unit
-) {
-    val colors = MaterialTheme.colorScheme
-    val semantics = MaterialTheme.semanticColors
-    val intFormat = NumberFormat.getIntegerInstance(Locale.getDefault())
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
-        containerColor = colors.surfaceContainerLow,
-        contentColor = colors.onSurface,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .downSingleSheetPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = HealthSpacing.Lg)
-                .padding(bottom = HealthSpacing.Xxl)
-                .testTag("insights_readiness_table_sheet"),
-            verticalArrangement = Arrangement.spacedBy(HealthSpacing.Md)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.insights_activity_table_title),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = colors.onSurface
-                    )
-                    Text(
-                        text = "${readinessResult.statusLabel} · ${readinessResult.loggedDayCount}/${readinessResult.windowDays} active days",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant
-                    )
-                }
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = colors.primaryContainer
-                ) {
-                    Text(
-                        text = ReadinessFormatter.formatScoreOutOf100(readinessResult.score),
-                        style = TabularMonoStyle,
-                        fontWeight = FontWeight.Bold,
-                        color = colors.onPrimaryContainer,
-                        modifier = Modifier
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                            .testTag("insights_table_total_score")
-                    )
-                }
-            }
-
-            // Pillar Parity Table (backed by same ReadinessResult & Snapshot)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(colors.surfaceContainer)
-                    .border(1.dp, colors.outlineVariant, RoundedCornerShape(16.dp))
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(colors.surfaceContainerHigh)
-                        .padding(horizontal = HealthSpacing.Md, vertical = HealthSpacing.Sm)
-                ) {
-                    Text("Pillar", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant, modifier = Modifier.weight(0.32f))
-                    Text("Today / Goal", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant, modifier = Modifier.weight(0.46f))
-                    Text("7d Avg", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant, modifier = Modifier.weight(0.22f))
-                }
-                val rows = listOf(
-                    Triple(
-                        "Hydration",
-                        "${String.format(Locale.getDefault(), "%.2f", snapshot.waterTotalMl / 1000.0)} / ${String.format(Locale.getDefault(), "%.1f", snapshot.waterGoalMl / 1000.0)} L",
-                        ReadinessFormatter.formatPercent(readinessResult.pillarScores.water)
-                    ),
-                    Triple(
-                        "Steps",
-                        "${intFormat.format(snapshot.stepsTotal)} / ${intFormat.format(snapshot.stepsGoal)}",
-                        ReadinessFormatter.formatPercent(readinessResult.pillarScores.steps)
-                    ),
-                    Triple(
-                        "Exercise",
-                        "${intFormat.format(snapshot.exerciseMinutes)} / ${intFormat.format(snapshot.exerciseGoalMinutes)} min",
-                        ReadinessFormatter.formatPercent(readinessResult.pillarScores.exercise)
-                    ),
-                    Triple(
-                        "Sleep",
-                        "${SleepMath.formatHours(snapshot.sleepRoundedHalfHours)} / ${SleepMath.formatHours(snapshot.sleepGoalHours)} hr",
-                        ReadinessFormatter.formatPercent(readinessResult.pillarScores.sleep)
-                    ),
-                    Triple(
-                        "Doses",
-                        "${medicineState.takenTodayCount} / ${medicineState.activeReminderCount} active",
-                        if (medicineState.activeReminderCount > 0) {
-                            ReadinessFormatter.formatPercent(
-                                ((medicineState.takenTodayCount * 100.0) / medicineState.activeReminderCount).toInt().coerceIn(0, 100)
-                            )
-                        } else "—"
-                    )
-                )
-                rows.forEach { (pillar, todayGoal, avgPct) ->
-                    HorizontalDivider(thickness = 1.dp, color = colors.outlineVariant)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = HealthSpacing.Md, vertical = HealthSpacing.Sm),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = pillar,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.onSurface,
-                            modifier = Modifier.weight(0.32f)
-                        )
-                        Text(
-                            text = todayGoal,
-                            style = TabularMonoStyle,
-                            color = colors.onSurfaceVariant,
-                            modifier = Modifier.weight(0.46f)
-                        )
-                        Text(
-                            text = avgPct,
-                            style = TabularMonoStyle,
-                            fontWeight = FontWeight.SemiBold,
-                            color = semantics.positive,
-                            modifier = Modifier.weight(0.22f)
-                        )
-                    }
-                }
-            }
-
-            // 7-Day Window Breakdown Table
-            if (readinessResult.days.isNotEmpty()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(colors.surfaceContainer)
-                        .border(1.dp, colors.outlineVariant, RoundedCornerShape(16.dp))
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(colors.surfaceContainerHigh)
-                            .padding(horizontal = HealthSpacing.Md, vertical = HealthSpacing.Sm)
-                    ) {
-                        Text("Day", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant, modifier = Modifier.weight(0.24f))
-                        Text("W", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant, modifier = Modifier.weight(0.14f))
-                        Text("St", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant, modifier = Modifier.weight(0.14f))
-                        Text("Ex", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant, modifier = Modifier.weight(0.14f))
-                        Text("Sl", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant, modifier = Modifier.weight(0.14f))
-                        Text("Score", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant, modifier = Modifier.weight(0.20f))
-                    }
-                    readinessResult.days.forEach { day ->
-                        HorizontalDivider(thickness = 1.dp, color = colors.outlineVariant)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = HealthSpacing.Md, vertical = HealthSpacing.Xs),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = day.dayLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.onSurface,
-                                modifier = Modifier.weight(0.24f)
-                            )
-                            Text(
-                                text = ReadinessFormatter.formatScore(ReadinessPipeline.roundRatioToScore(day.waterRatio)),
-                                style = TabularMonoStyle,
-                                color = colors.onSurfaceVariant,
-                                modifier = Modifier.weight(0.14f)
-                            )
-                            Text(
-                                text = ReadinessFormatter.formatScore(ReadinessPipeline.roundRatioToScore(day.stepsRatio)),
-                                style = TabularMonoStyle,
-                                color = colors.onSurfaceVariant,
-                                modifier = Modifier.weight(0.14f)
-                            )
-                            Text(
-                                text = ReadinessFormatter.formatScore(ReadinessPipeline.roundRatioToScore(day.exerciseRatio)),
-                                style = TabularMonoStyle,
-                                color = colors.onSurfaceVariant,
-                                modifier = Modifier.weight(0.14f)
-                            )
-                            Text(
-                                text = ReadinessFormatter.formatScore(ReadinessPipeline.roundRatioToScore(day.sleepRatio)),
-                                style = TabularMonoStyle,
-                                color = colors.onSurfaceVariant,
-                                modifier = Modifier.weight(0.14f)
-                            )
-                            Text(
-                                text = ReadinessFormatter.formatScore(ReadinessPipeline.roundRatioToScore(day.overallRatio)),
-                                style = TabularMonoStyle,
-                                fontWeight = FontWeight.Bold,
-                                color = colors.primary,
-                                modifier = Modifier.weight(0.20f)
-                            )
-                        }
-                    }
-                }
-            }
-
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .heightIn(min = HealthSpacing.TouchTarget)
-            ) {
-                Text("Close")
-            }
-        }
-    }
-}
-
-@Composable
-private fun ContextStatTile(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier
-) {
-    val colors = MaterialTheme.colorScheme
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(downIdleCardColor())
-            .padding(horizontal = HealthSpacing.Md, vertical = HealthSpacing.Sm),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = colors.onSurfaceVariant,
-            maxLines = 1
-        )
-        Text(
-            text = value,
-            style = TabularMonoStyle,
-            fontWeight = FontWeight.Bold,
-            color = colors.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
 @Composable
 private fun RecommendationCard(
     rec: InsightRecommendation,
-    onAction: () -> Unit
+    onOpenTracker: () -> Unit,
+    onAskCoach: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
+    val isTopFocus = rec.priority == 1
+    val iconRes = when (rec.pillar) {
+        WellnessPillar.WATER -> R.drawable.ic_nav_water
+        WellnessPillar.STEPS -> R.drawable.ic_nav_steps
+        WellnessPillar.EXERCISE -> R.drawable.ic_nav_exercise
+        WellnessPillar.SLEEP -> R.drawable.ic_nav_sleep
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(colors.surfaceContainer)
-            .expressivePress(role = Role.Button, onClick = onAction)
+            .clip(RoundedCornerShape(22.dp))
+            .background(if (isTopFocus) colors.surfaceContainerHigh else colors.surfaceContainer)
+            .border(
+                width = if (isTopFocus) 1.dp else 0.5.dp,
+                color = if (isTopFocus) colors.primary.copy(alpha = 0.28f) else colors.outlineVariant.copy(alpha = 0.45f),
+                shape = RoundedCornerShape(22.dp)
+            )
+            .expressivePress(onClick = onOpenTracker)
             .padding(HealthSpacing.Lg)
             .testTag("insight_rec_${rec.id}"),
-        verticalArrangement = Arrangement.spacedBy(HealthSpacing.Xs)
+        verticalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = rec.pillar.label,
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.primary
-            )
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = rec.actionLabel,
-                tint = colors.onSurfaceVariant,
-                modifier = Modifier.size(18.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isTopFocus) colors.primaryContainer else colors.secondaryContainer,
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            painter = painterResource(iconRes),
+                            contentDescription = rec.pillar.label,
+                            tint = if (isTopFocus) colors.onPrimaryContainer else colors.onSecondaryContainer,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = if (isTopFocus) "#1 ${rec.pillar.label}" else rec.pillar.label,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isTopFocus) colors.primary else colors.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+
+            if (rec.impactLabel.isNotBlank()) {
+                Surface(
+                    shape = CircleShape,
+                    color = colors.surfaceContainerHighest
+                ) {
+                    Text(
+                        text = rec.impactLabel,
+                        style = TabularMonoStyle,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.onSurface,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
+
+        if (rec.progressRatio > 0f || rec.impactLabel.isNotBlank()) {
+            LinearProgressIndicator(
+                progress = { rec.progressRatio.coerceIn(0f, 1f) },
+                color = if (isTopFocus) colors.primary else colors.tertiary,
+                trackColor = colors.surfaceContainerHighest,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .clip(CircleShape)
             )
         }
+
         Text(
             text = rec.title,
             style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Bold,
             color = colors.onSurface
         )
+
         Text(
             text = rec.guidance,
-            style = MaterialTheme.typography.bodySmall,
-            color = colors.onSurfaceVariant
+            style = MaterialTheme.typography.bodyMedium,
+            lineHeight = 20.sp,
+            color = colors.onSurface
         )
-        if (rec.actionLabel.isNotBlank()) {
+
+        if (rec.whyNote.isNotBlank()) {
             Text(
-                text = rec.actionLabel,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.primary
+                text = rec.whyNote,
+                style = MaterialTheme.typography.bodySmall,
+                lineHeight = 18.sp,
+                color = colors.onSurfaceVariant
             )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedButton(
+                onClick = onAskCoach,
+                shape = RoundedCornerShape(24.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = HealthSpacing.TouchTarget)
+                    .testTag("insight_rec_coach_${rec.id}")
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_nav_insights),
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.recommendations_ask_coach),
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1
+                )
+            }
+
+            if (rec.actionLabel.isNotBlank()) {
+                FilledTonalButton(
+                    onClick = onOpenTracker,
+                    shape = RoundedCornerShape(24.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = HealthSpacing.TouchTarget)
+                        .testTag("insight_rec_action_${rec.id}")
+                ) {
+                    Text(
+                        text = rec.actionLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
         }
     }
 }
@@ -1021,21 +1308,90 @@ private fun ChatBubble(message: CoachMessage) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(if (isUser) colors.primaryContainer else colors.surfaceContainerLow)
             .padding(HealthSpacing.Md),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(
-            text = if (isUser) "You" else "Assistant",
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = if (isUser) colors.onPrimaryContainer else colors.tertiary
-        )
-        Text(
-            text = message.text,
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (isUser) colors.onPrimaryContainer else colors.onSurface
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (isUser) "You" else "Health Coach",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = if (isUser) colors.onPrimaryContainer else colors.primary
+            )
+            Surface(
+                shape = CircleShape,
+                color = if (isUser) {
+                    colors.primary.copy(alpha = 0.14f)
+                } else if (message.mode == CoachModelMode.SMART) {
+                    colors.tertiaryContainer
+                } else {
+                    colors.secondaryContainer
+                }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (!isUser) {
+                        Icon(
+                            painter = painterResource(
+                                if (message.mode == CoachModelMode.SMART) {
+                                    R.drawable.ic_nav_insights
+                                } else {
+                                    R.drawable.ic_bolt
+                                }
+                            ),
+                            contentDescription = null,
+                            tint = if (message.mode == CoachModelMode.SMART) {
+                                colors.onTertiaryContainer
+                            } else {
+                                colors.onSecondaryContainer
+                            },
+                            modifier = Modifier.size(12.dp)
+                        )
+                    }
+                    Text(
+                        text = if (isUser && message.attachedBitmap != null) {
+                            "Photo · ${message.mode.title}"
+                        } else {
+                            message.mode.badgeLabel
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isUser) {
+                            colors.onPrimaryContainer
+                        } else if (message.mode == CoachModelMode.SMART) {
+                            colors.onTertiaryContainer
+                        } else {
+                            colors.onSecondaryContainer
+                        }
+                    )
+                }
+            }
+        }
+
+        if (message.attachedBitmap != null) {
+            Image(
+                bitmap = message.attachedBitmap.asImageBitmap(),
+                contentDescription = stringResource(R.string.coach_photo_attached_label),
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 180.dp)
+                    .clip(RoundedCornerShape(12.dp))
+            )
+        }
+
+        StructuredAiResponse(
+            markdown = message.text,
+            isUser = isUser
         )
     }
 }

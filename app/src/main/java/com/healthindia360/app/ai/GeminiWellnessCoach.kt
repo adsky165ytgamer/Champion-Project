@@ -1,5 +1,6 @@
 package com.healthindia360.app.ai
 
+import android.graphics.Bitmap
 import android.util.Log
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
@@ -23,12 +24,15 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import java.util.Locale
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 private const val TAG = "GeminiWellnessCoach"
 private const val PRIMARY_MODEL_NAME = "gemini-4-hydrogen"
 private const val FALLBACK_MODEL_NAME = "gemini-3.5-flash-lite"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val MAX_INLINE_IMAGE_EDGE_PX = 1280
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -44,9 +48,21 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "deadline exceeded",
 )
 
-enum class CoachModelMode {
-    STANDARD,
-    SMART
+enum class CoachModelMode(
+    val title: String,
+    val badgeLabel: String,
+    val subtitle: String
+) {
+    STANDARD(
+        title = "Standard",
+        badgeLabel = "Standard",
+        subtitle = "Fast, crisp daily answers"
+    ),
+    SMART(
+        title = "Smart",
+        badgeLabel = "Smart AI",
+        subtitle = "Deep reasoning & structured tables"
+    )
 }
 
 data class GeminiInsightsOutcome(
@@ -57,44 +73,64 @@ data class GeminiInsightsOutcome(
 /**
  * Gemini API (Firebase AI Logic) wellness coach & daily insights generator.
  * Uses lazy model creation, explicit thinkingConfig, structured JSON streaming for insights,
- * and streaming multi-turn chat for interactive Q&A with split-timeout failover.
+ * Standard vs. Smart chat modes, multimodal image support, and split-timeout failover.
  */
 class GeminiWellnessCoach {
 
     private val insightsSchema = Schema.obj(
         properties = mapOf(
             "headline" to Schema.string(
-                description = "A concise personalized headline under 95 characters summarizing today's readiness."
+                description = "A concise personalized headline under 90 characters summarizing today's readiness."
             ),
             "summary" to Schema.string(
-                description = "2-3 concise sentences analyzing hydration, movement, exercise, and sleep balance."
+                description = "2-3 well-crafted sentences connecting today's water, steps, exercise, sleep, and medicine adherence."
             ),
             "tips" to Schema.array(
                 items = Schema.obj(
                     properties = mapOf(
                         "id" to Schema.string(description = "Exact recommendation id from input"),
-                        "guidance" to Schema.string(description = "Actionable guidance under 125 characters")
+                        "title" to Schema.string(description = "Crisp action-oriented title under 45 characters"),
+                        "guidance" to Schema.string(description = "Specific, realistic coaching step under 150 characters"),
+                        "whyNote" to Schema.string(description = "Short 1-sentence reason grounded in user metrics under 105 characters"),
+                        "coachPrompt" to Schema.string(description = "Follow-up prompt for the AI Coach to build a personalized plan/table under 140 characters")
                     )
                 ),
-                description = "Personalized guidance overrides matching the input recommendation ids."
+                description = "Personalized recommendation refinements matching the input recommendation ids."
             )
         )
     )
 
     private val insightsSystemInstruction = content {
         text(
-            "You are HealthIndia360's wellness insights engine. Analyze the user's daily Water, Steps, " +
-                "Exercise, and Sleep metrics and provide practical, encouraging, plain-English habit coaching. " +
-                "Never diagnose disease or prescribe medicines. Keep numbers grounded strictly in the provided metrics."
+            "You are HealthIndia360's personal wellness insights engine. Analyze the user's live Water, " +
+                "Steps, Exercise, Sleep, and Medicine Reminder data to craft sharp, motivating, realistic habit advice. " +
+                "Avoid generic filler; cite exact numbers from the snapshot. Never diagnose disease or change prescribed medicines."
         )
     }
 
-    private val coachSystemInstruction = content {
+    private val standardCoachSystemInstruction = content {
         text(
-            "You are the HealthIndia360 Gemini Wellness Coach. Give practical, concise, actionable guidance " +
-                "for hydration, daily steps, workouts, sleep hygiene, and medicine routine consistency based on " +
-                "the user's live daily snapshot. Never diagnose medical conditions or recommend changing prescribed doses; " +
-                "advise consulting a qualified doctor for medical symptoms. Keep answers crisp and easy to scan."
+            "You are HealthIndia360 Standard Coach — fast, practical, and ultra-clean.\n" +
+                "Formatting rules (ALWAYS follow):\n" +
+                "1. Give airy, well-spaced responses with blank lines between sections.\n" +
+                "2. Use crisp `###` headings and short bullet lists (`- **Bold lead**: clear point`).\n" +
+                "3. When comparing options, schedules, or metrics, include a compact Markdown table (`| Col | Col |` + `| --- | --- |`).\n" +
+                "4. Ground every number in the user's live snapshot (or attached photo if present). Keep replies focused (~120–200 words).\n" +
+                "5. Never diagnose medical conditions or alter prescribed doses; advise consulting a qualified doctor for medical symptoms."
+        )
+    }
+
+    private val smartCoachSystemInstruction = content {
+        text(
+            "You are HealthIndia360 Smart Coach — an analytical, deeply personalized health & habit strategist.\n" +
+                "Formatting rules (ALWAYS follow for maximum readability):\n" +
+                "1. Open with a single crisp highlight block: `> **Key Takeaway:** <1-2 sentence direct answer>`.\n" +
+                "2. Leave blank lines between every section, paragraph, list, and table so the response breathes cleanly.\n" +
+                "3. Organize insights under clear `###` headings (e.g. `### Snapshot Analysis`, `### Action Plan`, `### Routine Schedule`).\n" +
+                "4. Include at least one clean Markdown table (`| Item | Detail | Target |` with `| --- | --- | --- |`) whenever comparing foods, nutrients, workouts, sleep habits, medicine schedules, daily metrics, or lab/photo details.\n" +
+                "5. End with numbered, immediately actionable next steps (`1. ...`, `2. ...`).\n" +
+                "6. If a photo is attached (medicine strip, lab report, meal, receipt, or fitness metric), carefully summarize visible items in a table first, note any blurred/unclear fields honestly, and connect it to the user's daily routine.\n" +
+                "7. Never diagnose disease or recommend changing prescribed medicines; suggest consulting a qualified doctor for symptoms or clinical decisions."
         )
     }
 
@@ -107,7 +143,8 @@ class GeminiWellnessCoach {
         }
     }
 
-    private fun chatConfig(level: ThinkingLevel) = generationConfig {
+    private fun chatConfig(level: ThinkingLevel, maxTokens: Int) = generationConfig {
+        maxOutputTokens = maxTokens
         thinkingConfig = thinkingConfig {
             thinkingLevel = level
         }
@@ -130,19 +167,27 @@ class GeminiWellnessCoach {
         )
     }
 
-    private val primaryChatModel: GenerativeModel by lazy {
+    private val smartChatModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
             modelName = PRIMARY_MODEL_NAME,
-            generationConfig = chatConfig(ThinkingLevel.LOW),
-            systemInstruction = coachSystemInstruction
+            generationConfig = chatConfig(ThinkingLevel.LOW, maxTokens = 4096),
+            systemInstruction = smartCoachSystemInstruction
         )
     }
 
-    private val fallbackChatModel: GenerativeModel by lazy {
+    private val smartFailoverChatModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
             modelName = FALLBACK_MODEL_NAME,
-            generationConfig = chatConfig(ThinkingLevel.MINIMAL),
-            systemInstruction = coachSystemInstruction
+            generationConfig = chatConfig(ThinkingLevel.MINIMAL, maxTokens = 3072),
+            systemInstruction = smartCoachSystemInstruction
+        )
+    }
+
+    private val standardChatModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL_NAME,
+            generationConfig = chatConfig(ThinkingLevel.MINIMAL, maxTokens = 2048),
+            systemInstruction = standardCoachSystemInstruction
         )
     }
 
@@ -166,6 +211,9 @@ class GeminiWellnessCoach {
         fallback: GenerativeModel,
         block: suspend (GenerativeModel) -> T
     ): T {
+        if (primary === fallback) {
+            return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
+        }
         try {
             return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
         } catch (e: TimeoutCancellationException) {
@@ -254,23 +302,36 @@ class GeminiWellnessCoach {
         }
 
         val headline = obj.optString("headline").trim().take(120)
-        val summary = obj.optString("summary").trim().take(420)
+        val summary = obj.optString("summary").trim().take(480)
         val tipsArray = obj.optJSONArray("tips")
-        val tipMap = mutableMapOf<String, String>()
+        val tipMap = mutableMapOf<String, TipOverride>()
         if (tipsArray != null) {
             for (i in 0 until tipsArray.length()) {
                 val item = tipsArray.optJSONObject(i) ?: continue
                 val id = item.optString("id").trim()
-                val guidance = item.optString("guidance").trim().take(150)
-                if (id.isNotBlank() && guidance.isNotBlank()) {
-                    tipMap[id] = guidance
+                if (id.isNotBlank()) {
+                    tipMap[id] = TipOverride(
+                        title = item.optString("title").trim().take(60),
+                        guidance = item.optString("guidance").trim().take(180),
+                        whyNote = item.optString("whyNote").trim().take(120),
+                        coachPrompt = item.optString("coachPrompt").trim().take(180)
+                    )
                 }
             }
         }
 
         val updatedRecs = baseReport.recommendations.map { rec ->
             val override = tipMap[rec.id]
-            if (override != null) rec.copy(guidance = override) else rec
+            if (override != null) {
+                rec.copy(
+                    title = override.title.ifBlank { rec.title },
+                    guidance = override.guidance.ifBlank { rec.guidance },
+                    whyNote = override.whyNote.ifBlank { rec.whyNote },
+                    coachPrompt = override.coachPrompt.ifBlank { rec.coachPrompt }
+                )
+            } else {
+                rec
+            }
         }
 
         val updatedReport = baseReport.copy(
@@ -293,28 +354,47 @@ class GeminiWellnessCoach {
         history: List<Content>,
         userQuestion: String,
         mode: CoachModelMode = CoachModelMode.SMART,
-        attachedBitmap: android.graphics.Bitmap? = null,
+        attachedBitmap: Bitmap? = null,
+        extraContext: String = "",
         onPartialReply: (String) -> Unit
     ): String {
-        val targetModel = if (mode == CoachModelMode.STANDARD) fallbackChatModel else primaryChatModel
+        val (primaryModel, fallbackModel) = when (mode) {
+            CoachModelMode.STANDARD -> standardChatModel to standardChatModel
+            CoachModelMode.SMART -> smartChatModel to smartFailoverChatModel
+        }
+
+        val preparedBitmap = attachedBitmap?.let { downscaleBitmap(it, MAX_INLINE_IMAGE_EDGE_PX) }
+
         val contextualPrompt = buildString {
-            appendLine("Current user metrics (${snapshot.dateKey}):")
-            appendLine("Water ${snapshot.waterTotalMl}/${snapshot.waterGoalMl} ml | Steps ${snapshot.stepsTotal}/${snapshot.stepsGoal} | Exercise ${snapshot.exerciseMinutes}/${snapshot.exerciseGoalMinutes} min | Sleep ${snapshot.sleepRoundedHalfHours}/${snapshot.sleepGoalHours} hr | ${report.windowDays}-day readiness ${report.readinessScore}/100 (${report.statusLabel}) | Meds taken $takenTodayCount/$activeRemindersCount.")
+            appendLine("=== LIVE HEALTHINDIA360 CONTEXT (${snapshot.dateKey}) ===")
+            appendLine("- Readiness (${report.windowDays}-day): ${report.readinessScore}/100 (${report.statusLabel})")
+            appendLine("- Hydration: ${snapshot.waterTotalMl} / ${snapshot.waterGoalMl} ml (7d score ${report.pillarScores.water}%)")
+            appendLine("- Steps: ${snapshot.stepsTotal} / ${snapshot.stepsGoal} (${String.format(Locale.US, "%.1f", snapshot.stepsDistanceKm)} km, 7d score ${report.pillarScores.steps}%)")
+            appendLine("- Exercise: ${snapshot.exerciseMinutes} / ${snapshot.exerciseGoalMinutes} min, sessions today=${snapshot.exerciseCount}, routines=${snapshot.routineCount}, last=${snapshot.lastExerciseType ?: "None"} (7d score ${report.pillarScores.exercise}%)")
+            appendLine("- Sleep: ${snapshot.sleepRoundedHalfHours} / ${snapshot.sleepGoalHours} hr (7d avg=${snapshot.sleepSevenDayAvgHalfHours} hr, ${snapshot.sleepConsistencyLabel}, 7d score ${report.pillarScores.sleep}%)")
+            appendLine("- Medicines taken today: $takenTodayCount / $activeRemindersCount active")
+            if (extraContext.isNotBlank()) {
+                appendLine(extraContext.trim())
+            }
+            if (preparedBitmap != null) {
+                appendLine("- Attachment: User attached a photo for visual analysis.")
+            }
             appendLine()
-            append("User question: ")
+            appendLine("Mode: ${mode.title}")
+            append("User request: ")
             append(userQuestion.trim())
         }
 
         val userContent = content {
             text(contextualPrompt)
-            if (attachedBitmap != null) {
-                image(attachedBitmap)
+            if (preparedBitmap != null) {
+                image(preparedBitmap)
             }
         }
 
         val fullReply = runWithFallback(
-            primary = targetModel,
-            fallback = fallbackChatModel
+            primary = primaryModel,
+            fallback = fallbackModel
         ) { model ->
             val chat = model.startChat(history = history)
             val accumulated = StringBuilder()
@@ -332,5 +412,26 @@ class GeminiWellnessCoach {
             throw IllegalStateException("Gemini returned an empty response.")
         }
         return fullReply
+    }
+
+    private data class TipOverride(
+        val title: String,
+        val guidance: String,
+        val whyNote: String,
+        val coachPrompt: String
+    )
+
+    companion object {
+        fun downscaleBitmap(bitmap: Bitmap, maxEdgePx: Int = MAX_INLINE_IMAGE_EDGE_PX): Bitmap {
+            val width = bitmap.width
+            val height = bitmap.height
+            if (width <= 0 || height <= 0) return bitmap
+            val largest = max(width, height)
+            if (largest <= maxEdgePx) return bitmap
+            val scale = maxEdgePx.toFloat() / largest.toFloat()
+            val targetW = (width * scale).roundToInt().coerceAtLeast(1)
+            val targetH = (height * scale).roundToInt().coerceAtLeast(1)
+            return Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
+        }
     }
 }
