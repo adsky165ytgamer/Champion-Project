@@ -22,6 +22,7 @@ import com.healthindia360.app.supercore.BrokerUiState
 import com.healthindia360.app.supercore.SuperCoreBrokerClient
 import com.healthindia360.app.supercore.toUiState
 import com.healthindia360.app.sync.HealthSyncManager
+import com.healthindia360.app.widget.triggerWellnessWidgetUpdate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -156,6 +157,7 @@ class StepsViewModel(app: Application) : AndroidViewModel(app) {
                 id
             }
             refresh()
+            triggerWellnessWidgetUpdate(getApplication())
             syncManager()?.notifyLocalMutation(namespace = "steps", mutatedIds = listOf(addedId))
         }
     }
@@ -168,6 +170,7 @@ class StepsViewModel(app: Application) : AndroidViewModel(app) {
                 InsightsBridge.clearPythonCache()
             }
             refresh()
+            triggerWellnessWidgetUpdate(getApplication())
             syncManager()?.notifyLocalMutation(namespace = "steps", deletedIds = listOf(id))
         }
     }
@@ -183,6 +186,7 @@ class StepsViewModel(app: Application) : AndroidViewModel(app) {
                 todaysIds
             }
             refresh()
+            triggerWellnessWidgetUpdate(getApplication())
             if (removedIds.isNotEmpty()) {
                 syncManager()?.notifyLocalMutation(namespace = "steps", deletedIds = removedIds)
             }
@@ -198,6 +202,7 @@ class StepsViewModel(app: Application) : AndroidViewModel(app) {
                 InsightsBridge.clearPythonCache()
             }
             refresh()
+            triggerWellnessWidgetUpdate(getApplication())
             syncManager()?.notifyLocalMutation(goalsChanged = true)
         }
     }
@@ -210,6 +215,7 @@ class StepsViewModel(app: Application) : AndroidViewModel(app) {
                 InsightsBridge.clearPythonCache()
             }
             refresh()
+            triggerWellnessWidgetUpdate(getApplication())
             syncManager()?.notifyLocalMutation(goalsChanged = true)
         }
     }

@@ -427,6 +427,7 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
             }
             com.healthindia360.app.reminder.MedicineReminders.scheduleDaily(app, reminder)
             refresh()
+            com.healthindia360.app.widget.triggerWellnessWidgetUpdate(app)
             syncManager()?.notifyLocalMutation(namespace = "reminder", mutatedIds = listOf(reminder.id))
         }
     }
@@ -463,6 +464,7 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
                 com.healthindia360.app.reminder.MedicineReminders.scheduleDaily(app, it)
             }
             refresh()
+            com.healthindia360.app.widget.triggerWellnessWidgetUpdate(app)
             syncManager()?.notifyLocalMutation(
                 namespace = "reminder",
                 mutatedIds = created.map { it.id }
@@ -488,6 +490,7 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
                 com.healthindia360.app.reminder.MedicineReminders.scheduleDaily(app, updated)
             }
             refresh()
+            com.healthindia360.app.widget.triggerWellnessWidgetUpdate(app)
             syncManager()?.notifyLocalMutation(namespace = "reminder", mutatedIds = listOf(id))
         }
     }
@@ -507,6 +510,7 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             refresh()
+            com.healthindia360.app.widget.triggerWellnessWidgetUpdate(app)
             syncManager()?.notifyLocalMutation(namespace = "reminder", mutatedIds = listOf(id))
         }
     }
@@ -519,6 +523,7 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
                 com.healthindia360.app.reminder.MedicineReminders.cancelNotification(app, id)
             }
             refresh()
+            com.healthindia360.app.widget.triggerWellnessWidgetUpdate(app)
             syncManager()?.notifyLocalMutation(namespace = "reminder", mutatedIds = listOf(id))
         }
     }
@@ -534,6 +539,7 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
                 com.healthindia360.app.reminder.MedicineReminders.cancelNotification(app, id)
             }
             refresh()
+            com.healthindia360.app.widget.triggerWellnessWidgetUpdate(app)
             syncManager()?.notifyLocalMutation(namespace = "reminder", mutatedIds = listOf(id))
         }
     }
@@ -547,6 +553,7 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
                 com.healthindia360.app.reminder.MedicineReminders.scheduleSnooze(app, updated, minutes)
             }
             refresh()
+            com.healthindia360.app.widget.triggerWellnessWidgetUpdate(app)
             syncManager()?.notifyLocalMutation(namespace = "reminder", mutatedIds = listOf(id))
         }
     }
@@ -557,6 +564,7 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.IO) { repo.removeReminder(id) }
             com.healthindia360.app.reminder.MedicineReminders.cancel(app, id)
             refresh()
+            com.healthindia360.app.widget.triggerWellnessWidgetUpdate(app)
             syncManager()?.notifyLocalMutation(namespace = "reminder", deletedIds = listOf(id))
         }
     }
@@ -982,6 +990,7 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         if (parsedReminders.isNotEmpty()) {
+            com.healthindia360.app.widget.triggerWellnessWidgetUpdate(app)
             syncManager()?.notifyLocalMutation(
                 namespace = "reminder",
                 mutatedIds = parsedReminders.map { it.id }
@@ -1001,6 +1010,7 @@ class MedicineViewModel(app: Application) : AndroidViewModel(app) {
             }
             com.healthindia360.app.reminder.MedicineReminders.cancelAll(app, reminderIds)
             refresh()
+            com.healthindia360.app.widget.triggerWellnessWidgetUpdate(app)
             if (billIds.isNotEmpty()) {
                 syncManager()?.notifyLocalMutation(namespace = "bill", deletedIds = billIds)
             }

@@ -453,6 +453,7 @@ private fun defaultSectionSubtitle(destination: HealthNavKey): String = when (de
     HealthNavKey.Records -> "Medical bills, categories & pharmacies"
     HealthNavKey.AiInsights -> "AI coach & Your Activity Table"
     is HealthNavKey.Fitness -> "Water, steps, exercise & sleep"
+    HealthNavKey.OtherUtilities -> "Body Mass Index & Calorie calculators"
     HealthNavKey.System -> "Cloud sync, data & preferences"
 }
 
@@ -503,6 +504,9 @@ fun RouteQuickActionsSheet(
         HealthNavKey.CommandCenter -> listOf(
             QuickAction("+250 ml Water", Icons.Filled.Add, semantics.info, onQuickAddWater),
             QuickAction("Open Fitness", Icons.AutoMirrored.Filled.KeyboardArrowRight, colors.primary) { onOpenFitnessTab(0) }
+        )
+        HealthNavKey.OtherUtilities -> listOf(
+            QuickAction("Open Calculators", Icons.AutoMirrored.Filled.KeyboardArrowRight, routeAccent) { onOpenRoute(HealthNavKey.OtherUtilities) }
         )
     }
 

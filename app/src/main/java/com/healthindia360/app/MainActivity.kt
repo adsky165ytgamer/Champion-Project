@@ -112,7 +112,9 @@ import com.healthindia360.app.ui.sections.AccountSystemSheet
 import com.healthindia360.app.ui.sections.AiChatInsightsSection
 import com.healthindia360.app.ui.sections.CommandCenterScreen
 import com.healthindia360.app.ui.sections.MedicationsSection
+import com.healthindia360.app.ui.sections.OtherUtilitiesSection
 import com.healthindia360.app.ui.sections.RecordsAndBillsSection
+import com.healthindia360.app.widget.triggerWellnessWidgetUpdate
 import com.healthindia360.app.ui.theme.AppMotion
 import com.healthindia360.app.ui.theme.ExpressiveHealthTheme
 import com.healthindia360.app.ui.theme.HealthSpacing
@@ -322,6 +324,7 @@ private fun HealthIndia360Root(
             1 -> HealthNavKey.Medications
             2 -> HealthNavKey.Records
             3 -> HealthNavKey.AiInsights
+            5 -> HealthNavKey.OtherUtilities
             else -> HealthNavKey.Fitness(fitnessSubTab)
         }
     }
@@ -352,6 +355,10 @@ private fun HealthIndia360Root(
                 showAccountSheet = false
                 fitnessSubTab = key.subTab.coerceIn(0, 3)
                 activeRouteIndex = 4
+            }
+            HealthNavKey.OtherUtilities -> {
+                showAccountSheet = false
+                activeRouteIndex = 5
             }
         }
     }
@@ -394,11 +401,13 @@ private fun HealthIndia360Root(
             DeepLinkTarget.Records -> navigateTo(HealthNavKey.Records)
             DeepLinkTarget.AiInsights -> navigateTo(HealthNavKey.AiInsights)
             is DeepLinkTarget.Fitness -> navigateTo(HealthNavKey.Fitness(target.subTab))
+            DeepLinkTarget.OtherUtilities -> navigateTo(HealthNavKey.OtherUtilities)
             DeepLinkTarget.AccountSystem -> navigateTo(HealthNavKey.System)
             is DeepLinkTarget.MarkReminderTaken -> {
                 val repo = MedicineRepository(appCtx)
                 repo.markReminderTaken(target.reminderId, taken = true)
                 MedicineReminders.cancelNotification(appCtx, target.reminderId)
+                triggerWellnessWidgetUpdate(appCtx)
                 cloudSyncViewModel.syncManager.notifyLocalMutation(
                     namespace = "reminder",
                     mutatedIds = listOf(target.reminderId)
@@ -413,6 +422,7 @@ private fun HealthIndia360Root(
                 if (updated != null) {
                     MedicineReminders.scheduleSnooze(appCtx, updated, delayMinutes = target.minutes)
                 }
+                triggerWellnessWidgetUpdate(appCtx)
                 cloudSyncViewModel.syncManager.notifyLocalMutation(
                     namespace = "reminder",
                     mutatedIds = listOf(target.reminderId)
@@ -445,6 +455,7 @@ private fun HealthIndia360Root(
                 "steps" -> navigateTo(HealthNavKey.Fitness(1))
                 "exercise" -> navigateTo(HealthNavKey.Fitness(2))
                 "sleep" -> navigateTo(HealthNavKey.Fitness(3))
+                "utilities", "other_utilities", "bmi", "calories" -> navigateTo(HealthNavKey.OtherUtilities)
                 "system", "account" -> navigateTo(HealthNavKey.System)
             }
         }
@@ -459,6 +470,7 @@ private fun HealthIndia360Root(
             sleepViewModel.refresh()
             medicineViewModel.refresh()
             insightsViewModel.refresh(allowAiRefinement = false)
+            triggerWellnessWidgetUpdate(activityContext)
         }
     }
 
@@ -507,6 +519,7 @@ private fun HealthIndia360Root(
             HealthNavKey.Records.routeId to "${intFmt.format(medicineState.bills.size)} bills · ₹${String.format(java.util.Locale.getDefault(), "%.0f", medicineState.totalBillsInr)}",
             HealthNavKey.AiInsights.routeId to "Coach & Your Activity Table (${ReadinessFormatter.formatScoreOutOf100(insightsState.readinessResult.score)})",
             "fitness" to "${intFmt.format(waterState.summary.totalMl)} ml water · ${intFmt.format(stepsState.summary.totalSteps)} steps",
+            HealthNavKey.OtherUtilities.routeId to "BMI & Calorie calculators",
             HealthNavKey.System.routeId to if (syncState.isSignedIn) "Cloud sync connected" else "Local only · Data & settings"
         )
     }
@@ -721,6 +734,10 @@ private fun HealthIndia360Root(
                                                 )
                                             }
                                         }
+                                    )
+                                    5 -> OtherUtilitiesSection(
+                                        animationBudget = adaptiveSpec.animationBudget,
+                                        bottomContentPadding = scrollBottomClearance
                                     )
                                     else -> FitnessHubContainer(
                                         subTab = fitnessSubTab,

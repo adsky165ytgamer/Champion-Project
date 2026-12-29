@@ -8,6 +8,7 @@ import android.content.Intent
 import com.healthindia360.app.data.MedicineReminder
 import com.healthindia360.app.data.MedicineRepository
 import com.healthindia360.app.supercore.SuperCoreNotifyClient
+import com.healthindia360.app.widget.triggerWellnessWidgetUpdate
 import com.projectdown.stack.core.AndroidInexactAlarmScheduler
 import com.projectdown.stack.core.DownAlarmSpec
 import com.projectdown.stack.core.PermissionBridge
@@ -226,6 +227,7 @@ class MedicineReminderReceiver : BroadcastReceiver() {
         when (intent.action) {
             Intent.ACTION_BOOT_COMPLETED -> {
                 MedicineReminders.rescheduleAllEnabled(context)
+                triggerWellnessWidgetUpdate(context)
                 return
             }
         }
@@ -241,6 +243,7 @@ class MedicineReminderReceiver : BroadcastReceiver() {
             MedicineReminders.ACTION_MARK_TAKEN -> {
                 repo.markReminderTaken(reminderId, taken = true)
                 MedicineReminders.cancelNotification(context, reminderId)
+                triggerWellnessWidgetUpdate(context)
                 (context.applicationContext as? com.healthindia360.app.HealthIndia360App)
                     ?.syncManager
                     ?.notifyLocalMutation(namespace = "reminder", mutatedIds = listOf(reminderId))
@@ -251,6 +254,7 @@ class MedicineReminderReceiver : BroadcastReceiver() {
                 if (updated != null) {
                     MedicineReminders.scheduleSnooze(context, updated, delayMinutes = 15)
                 }
+                triggerWellnessWidgetUpdate(context)
                 (context.applicationContext as? com.healthindia360.app.HealthIndia360App)
                     ?.syncManager
                     ?.notifyLocalMutation(namespace = "reminder", mutatedIds = listOf(reminderId))

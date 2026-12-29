@@ -1,0 +1,5 @@
+<resources>
+    <style name="Theme.HealthIndia360.Widget" parent="@android:style/Theme.DeviceDefault.DayNight">
+        <item name="widgetBackgroundRadius">@dimen/widget_fallback_corner_radius</item>
+    </style>
+</resources>

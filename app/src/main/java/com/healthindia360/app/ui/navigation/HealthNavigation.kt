@@ -141,6 +141,14 @@ sealed interface HealthNavKey {
             get() = R.drawable.ic_nav_exercise
     }
 
+    @Serializable
+    data object OtherUtilities : HealthNavKey {
+        override val routeId = "utilities"
+        override val label = "Other Utilities"
+        override val shortLabel = "Utilities"
+        override val iconRes = R.drawable.ic_nav_utilities
+    }
+
     companion object {
         val primaryDestinations: List<HealthNavKey> = listOf(
             CommandCenter,
@@ -155,6 +163,7 @@ sealed interface HealthNavKey {
             Records,
             AiInsights,
             Fitness(0),
+            OtherUtilities,
             System
         )
 
@@ -165,6 +174,7 @@ sealed interface HealthNavKey {
             "ai" -> AiInsights
             "system" -> System
             "fitness" -> Fitness(0)
+            "utilities" -> OtherUtilities
             else -> null
         }
     }
@@ -178,6 +188,7 @@ internal fun HealthNavKey.themedAccent(): Color = when (this) {
     HealthNavKey.AiInsights -> MaterialTheme.colorScheme.tertiary
     HealthNavKey.System -> MaterialTheme.colorScheme.secondary
     is HealthNavKey.Fitness -> MaterialTheme.semanticColors.info
+    HealthNavKey.OtherUtilities -> MaterialTheme.colorScheme.secondary
 }
 
 @Composable
@@ -188,6 +199,7 @@ internal fun HealthNavKey.themedContainer(): Color = when (this) {
     HealthNavKey.AiInsights -> MaterialTheme.colorScheme.tertiaryContainer
     HealthNavKey.System -> MaterialTheme.colorScheme.secondaryContainer
     is HealthNavKey.Fitness -> MaterialTheme.semanticColors.infoContainer
+    HealthNavKey.OtherUtilities -> MaterialTheme.colorScheme.secondaryContainer
 }
 
 @Composable
@@ -198,6 +210,7 @@ internal fun HealthNavKey.themedOnContainer(): Color = when (this) {
     HealthNavKey.AiInsights -> MaterialTheme.colorScheme.onTertiaryContainer
     HealthNavKey.System -> MaterialTheme.colorScheme.onSecondaryContainer
     is HealthNavKey.Fitness -> MaterialTheme.semanticColors.onInfoContainer
+    HealthNavKey.OtherUtilities -> MaterialTheme.colorScheme.onSecondaryContainer
 }
 
 @Composable
@@ -577,7 +590,7 @@ fun CollapsibleExpressiveSidebar(
 
                 Spacer(modifier = Modifier.height(HealthSpacing.Xs))
 
-                val railItems = HealthNavKey.primaryDestinations + HealthNavKey.Fitness(0)
+                val railItems = HealthNavKey.primaryDestinations + HealthNavKey.Fitness(0) + HealthNavKey.OtherUtilities
                 railItems.forEach { dest ->
                     val selected = currentKey::class == dest::class
                     SidebarNavItem(

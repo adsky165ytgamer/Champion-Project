@@ -283,4 +283,40 @@ class MainActivityLaunchTest {
         assertEquals("Expected 2 reminders in repo", 2, saved.size)
         assertEquals(setOf("08:00", "21:30"), saved.map { it.time }.toSet())
     }
+
+    @Test
+    fun sectionsOpensOtherUtilitiesWithBmiAndCalorieCalculatorsAndWidgetRoutesValid() {
+        val context = composeRule.activity.applicationContext
+        val stepsIntent = com.healthindia360.app.widget.HealthSummaryGlanceWidget.openAppRouteIntent(context, "steps")
+        val medsIntent = com.healthindia360.app.widget.HealthSummaryGlanceWidget.openAppRouteIntent(context, "meds")
+        assertEquals(
+            com.healthindia360.app.supercore.DeepLinkTarget.Fitness(1),
+            com.healthindia360.app.supercore.SuperCoreDeepLinkRouter.parseIntent(stepsIntent, context.packageName)?.target
+        )
+        assertEquals(
+            com.healthindia360.app.supercore.DeepLinkTarget.Medications,
+            com.healthindia360.app.supercore.SuperCoreDeepLinkRouter.parseIntent(medsIntent, context.packageName)?.target
+        )
+
+        composeRule.onNodeWithTag("toolbar_apps_fab").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("apps_tile_utilities").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("other_utilities_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("bmi_calculator_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Body Mass Index").assertIsDisplayed()
+        composeRule.onNodeWithTag("bmi_result_value").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("bmi_disclaimer").performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("utilities_unit_imperial").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bmi_height_ft_input").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("bmi_weight_lbs_input").performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("calorie_calculator_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("calorie_age_input").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("calorie_result_value").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("calorie_disclaimer").performScrollTo().assertIsDisplayed()
+    }
 }

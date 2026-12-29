@@ -25,4 +25,19 @@
     <string name="coach_composer_placeholder">Ask about doses, sleep, meals, or attach a photo</string>
     <string name="coach_stop_generating">Stop</string>
     <string name="recommendations_ask_coach">Ask Coach</string>
+    <string name="utilities_title">Other Utilities</string>
+    <string name="utilities_subtitle">Standalone wellness calculators for Body Mass Index and daily calorie estimates.</string>
+    <string name="utilities_unit_metric">Metric (cm, kg)</string>
+    <string name="utilities_unit_imperial">Imperial (ft/in, lbs)</string>
+    <string name="bmi_calculator_title">Body Mass Index</string>
+    <string name="bmi_calculator_subtitle">Standard adult Body Mass Index calculator and reference bands.</string>
+    <string name="bmi_non_diagnostic_disclaimer">Non-diagnostic reference only: Body Mass Index does not measure body fat distribution or muscle mass and does not replace medical advice.</string>
+    <string name="calorie_calculator_title">Calorie Calculator</string>
+    <string name="calorie_calculator_subtitle">Estimated daily maintenance energy using the Mifflin-St Jeor formula.</string>
+    <string name="calorie_non_medical_note">Estimation note: Daily calorie figures are general wellness estimates for adults and are not medical or dietary prescriptions.</string>
+    <string name="widget_summary_title">Health India 360</string>
+    <string name="widget_summary_description">Shows today\'s activity steps and next medication reminder count/time without exposing sensitive records.</string>
+    <string name="widget_steps_label">Activity</string>
+    <string name="widget_reminders_label">Reminders</string>
+    <string name="widget_open_app_hint">Tap to open</string>
 </resources>

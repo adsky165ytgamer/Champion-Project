@@ -10,6 +10,7 @@ sealed interface DeepLinkTarget {
     data object Records : DeepLinkTarget
     data object AiInsights : DeepLinkTarget
     data class Fitness(val subTab: Int) : DeepLinkTarget
+    data object OtherUtilities : DeepLinkTarget
     data object AccountSystem : DeepLinkTarget
     data class MarkReminderTaken(val reminderId: String) : DeepLinkTarget
     data class SnoozeReminder(val reminderId: String, val minutes: Int = 15) : DeepLinkTarget
@@ -64,6 +65,7 @@ object SuperCoreDeepLinkRouter {
             "steps" -> DeepLinkTarget.Fitness(1)
             "exercise" -> DeepLinkTarget.Fitness(2)
             "sleep" -> DeepLinkTarget.Fitness(3)
+            "utilities", "other_utilities", "bmi", "calories" -> DeepLinkTarget.OtherUtilities
             "account", "system" -> DeepLinkTarget.AccountSystem
             else -> DeepLinkTarget.CommandCenter
         }
