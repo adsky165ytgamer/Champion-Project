@@ -718,9 +718,12 @@ private fun HealthIndia360Root(
                                         floatingBarClearance = 0.dp,
                                         integratedNavBar = {
                                             AnimatedVisibility(
-                                                visible = !railActive && !isImeVisible && !showAllAppsSheet,
+                                                visible = !railActive && !isImeVisible,
                                                 enter = fadeIn(tween(140)),
-                                                exit = fadeOut(tween(100))
+                                                exit = fadeOut(tween(100)),
+                                                modifier = Modifier.graphicsLayer {
+                                                    alpha = if (showAllAppsSheet) 0f else 1f
+                                                }
                                             ) {
                                                 HealthNavigationBar(
                                                     currentKey = currentKey,

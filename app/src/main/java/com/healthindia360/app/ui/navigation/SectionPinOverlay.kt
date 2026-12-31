@@ -35,6 +35,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.healthindia360.app.R
 import com.projectdown.stack.optimizer.AnimationBudget
+import kotlinx.coroutines.launch
 
 /**
  * Coordinates section icon anchor bounds within a host overlay container so a floating
@@ -143,26 +144,23 @@ fun DynamicSectionPinOverlay(
             AnimationBudget.FULL -> {
                 hopScale.snapTo(1.28f)
                 hopRotation.snapTo(-26f)
-                hopScale.animateTo(
-                    targetValue = 1f,
+                launch {
+                    hopScale.animateTo(
+                        targetValue = 1f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessMedium
+                        )
+                    )
+                }
+                hopRotation.animateTo(
+                    targetValue = -12f,
                     animationSpec = spring(
                         dampingRatio = Spring.DampingRatioMediumBouncy,
-                        stiffness = Spring.StiffnessMedium
+                        stiffness = Spring.StiffnessMediumLow
                     )
                 )
             }
-        }
-    }
-
-    LaunchedEffect(activeRouteId, animationBudget) {
-        if (animationBudget == AnimationBudget.FULL) {
-            hopRotation.animateTo(
-                targetValue = -12f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessMediumLow
-                )
-            )
         }
     }
 

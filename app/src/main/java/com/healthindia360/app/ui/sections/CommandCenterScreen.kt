@@ -49,6 +49,7 @@ import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -65,7 +66,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
 import com.healthindia360.app.R
 import com.healthindia360.app.data.DayBalancePoint
 import com.healthindia360.app.data.HomeLayoutEngine
@@ -135,7 +140,15 @@ fun CommandCenterScreen(
     val view = LocalView.current
     val hapticsEnabled = LocalHapticsEnabled.current
     val budget = adaptiveSpec.animationBudget
-    val nowMs = System.currentTimeMillis()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val nowMs by produceState(initialValue = System.currentTimeMillis(), lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                value = System.currentTimeMillis()
+                delay(60_000L)
+            }
+        }
+    }
     var showSevenDaySheet by rememberSaveable { mutableStateOf(false) }
     var editLayoutMode by rememberSaveable { mutableStateOf(false) }
 

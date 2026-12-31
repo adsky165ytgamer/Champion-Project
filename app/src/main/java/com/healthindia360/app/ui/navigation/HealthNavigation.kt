@@ -44,13 +44,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -292,7 +295,13 @@ fun HealthNavigationBar(
         colors.surfaceContainerHigh.copy(alpha = if (isDark) 0.84f else 0.90f)
     }
     val popupContainer = colors.surfaceContainerHigh.copy(alpha = if (isDark) 0.92f else 0.95f)
-    val popupOffsetY = with(density) { -68.dp.roundToPx() }
+    var anchorBarHeightPx by remember { mutableIntStateOf(0) }
+    val popupGapPx = with(density) { 8.dp.roundToPx() }
+    val popupOffsetY = if (anchorBarHeightPx > 0) {
+        -(anchorBarHeightPx + popupGapPx)
+    } else {
+        with(density) { -68.dp.roundToPx() }
+    }
 
     Box(
         modifier = modifier
@@ -313,7 +322,8 @@ fun HealthNavigationBar(
             shape = CircleShape,
             color = pillContainer,
             tonalElevation = 0.dp,
-            shadowElevation = if (integrated) 0.dp else 10.dp
+            shadowElevation = if (integrated) 0.dp else 10.dp,
+            modifier = Modifier.onSizeChanged { anchorBarHeightPx = it.height }
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,

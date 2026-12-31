@@ -3,11 +3,12 @@ package com.healthindia360.app
 import android.app.Application
 import android.graphics.Bitmap
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.healthindia360.app.ai.CoachModelMode
 import com.healthindia360.app.ai.GeminiWellnessCoach
@@ -144,17 +145,20 @@ class AiCoachExperienceTest {
         composeRule.onNodeWithTag("gemini_coach_input").assertIsDisplayed()
         composeRule.onNodeWithTag("gemini_coach_send_button").assertIsDisplayed()
 
-        // Standard <-> Smart AI mode switching
-        composeRule.onNodeWithTag("coach_mode_standard").performScrollTo().assertIsDisplayed().performClick()
+        // Standard <-> Smart AI mode switching (scroll LazyColumn item into composition first)
+        composeRule.onNodeWithTag("insights_lazy_list").performScrollToNode(hasTestTag("coach_mode_standard"))
+        composeRule.onNodeWithTag("coach_mode_standard").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertEquals(CoachModelMode.STANDARD, vm.state.value.coachMode)
 
-        composeRule.onNodeWithTag("coach_mode_smart").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("insights_lazy_list").performScrollToNode(hasTestTag("coach_mode_smart"))
+        composeRule.onNodeWithTag("coach_mode_smart").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertEquals(CoachModelMode.SMART, vm.state.value.coachMode)
 
         // Recommendation card shows Ask Coach CTA
         val firstRec = vm.state.value.report.recommendations.first()
-        composeRule.onNodeWithTag("insight_rec_coach_${firstRec.id}").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("insights_lazy_list").performScrollToNode(hasTestTag("insight_rec_coach_${firstRec.id}"))
+        composeRule.onNodeWithTag("insight_rec_coach_${firstRec.id}").assertIsDisplayed()
     }
 }

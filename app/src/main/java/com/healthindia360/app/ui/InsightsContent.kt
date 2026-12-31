@@ -463,7 +463,7 @@ fun InsightsContent(
                     }
 
                     // Attached image preview if present
-                    if (state.attachedCoachBitmap != null) {
+                    state.attachedCoachBitmap?.let { attachedBitmap ->
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant,
@@ -479,7 +479,7 @@ fun InsightsContent(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     androidx.compose.foundation.Image(
-                                        bitmap = state.attachedCoachBitmap!!.asImageBitmap(),
+                                        bitmap = attachedBitmap.asImageBitmap(),
                                         contentDescription = null,
                                         modifier = Modifier.size(48.dp)
                                     )

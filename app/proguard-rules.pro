@@ -22,6 +22,11 @@
 -keep class com.healthindia360.app.data.** { *; }
 -keep class com.healthindia360.app.cache.** { *; }
 
+# Jetpack Glance ActionCallback subclasses are instantiated via reflection with a zero-arg constructor.
+-keep class * implements androidx.glance.appwidget.action.ActionCallback {
+    public <init>();
+}
+
 # Chaquopy (embedded Python) + the bridges that call into it.
 -keep class com.chaquo.python.** { *; }
 -keep class com.healthindia360.app.python.** { *; }

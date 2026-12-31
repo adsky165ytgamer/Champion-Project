@@ -6,10 +6,12 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,11 +27,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -65,13 +72,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -124,7 +134,7 @@ fun AiChatInsightsSection(
     val semantics = MaterialTheme.semanticColors
     val view = LocalView.current
     val hapticsEnabled = LocalHapticsEnabled.current
-    val scrollState = rememberScrollState()
+    val listState = rememberLazyListState()
 
     var promptInput by rememberSaveable { mutableStateOf("") }
     var expandSummary by rememberSaveable { mutableStateOf(false) }
@@ -160,10 +170,11 @@ fun AiChatInsightsSection(
         state.coachState is GeminiCoachUiState.Streaming
     val isAiActive = isRefreshing || isCoachBusy
 
+    val currentGeminiError by rememberUpdatedState(state.geminiError)
     var wasRefreshing by remember { mutableStateOf(false) }
     LaunchedEffect(isRefreshing) {
         if (wasRefreshing && !isRefreshing) {
-            if (state.geminiError != null) {
+            if (currentGeminiError != null) {
                 HealthHaptics.reject(view, hapticsEnabled)
             } else {
                 HealthHaptics.confirm(view, hapticsEnabled)
@@ -172,10 +183,29 @@ fun AiChatInsightsSection(
         wasRefreshing = isRefreshing
     }
 
-    // Smoothly scroll conversation into view when a new message or stream begins
-    LaunchedEffect(state.coachMessages.size, state.coachState is GeminiCoachUiState.Loading) {
-        if (state.coachMessages.isNotEmpty() || state.coachState is GeminiCoachUiState.Loading) {
-            scrollState.animateScrollTo(scrollState.maxValue)
+    val streamingLength = (state.coachState as? GeminiCoachUiState.Streaming)?.text?.length ?: 0
+    val isCoachError = state.coachState is GeminiCoachUiState.Error
+
+    // Smoothly scroll conversation into view on new messages, loading, streaming tokens, or error
+    LaunchedEffect(
+        state.coachMessages.size,
+        state.coachState is GeminiCoachUiState.Loading,
+        streamingLength,
+        isCoachError
+    ) {
+        if (state.coachMessages.isNotEmpty() || isCoachBusy || isCoachError) {
+            val totalItems = listState.layoutInfo.totalItemsCount
+            if (totalItems > 0) {
+                val lastIdx = totalItems - 1
+                listState.animateScrollToItem(lastIdx)
+                val lastItem = listState.layoutInfo.visibleItemsInfo.lastOrNull()
+                if (lastItem != null && lastItem.index == lastIdx) {
+                    val overflow = (lastItem.offset + lastItem.size) - listState.layoutInfo.viewportEndOffset
+                    if (overflow > 0) {
+                        listState.animateScrollBy(overflow.toFloat())
+                    }
+                }
+            }
         }
     }
 
@@ -189,14 +219,17 @@ fun AiChatInsightsSection(
             .background(colors.background),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Column(
+        LazyColumn(
+            state = listState,
             modifier = Modifier
                 .weight(1f)
+                .fillMaxWidth()
                 .widthIn(max = 860.dp)
-                .verticalScroll(scrollState)
-                .padding(horizontal = HealthSpacing.Lg, vertical = HealthSpacing.Md),
+                .testTag("insights_lazy_list"),
+            contentPadding = PaddingValues(horizontal = HealthSpacing.Lg, vertical = HealthSpacing.Md),
             verticalArrangement = Arrangement.spacedBy(HealthSpacing.Md)
         ) {
+            item(key = "header") {
             ScreenAuraHeader(
                 title = "Insights",
                 actionLabel = "Refresh AI",
@@ -212,7 +245,9 @@ fun AiChatInsightsSection(
                 animationBudget = adaptiveSpec.animationBudget,
                 onActionClick = { vm.forceRefresh() }
             )
+            }
 
+            item(key = "context_stats") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
@@ -233,6 +268,9 @@ fun AiChatInsightsSection(
                     modifier = Modifier.weight(1f)
                 )
             }
+            }
+
+            item(key = "readiness_hero") {
 
             // Focal Readiness Hero Card + Your Activity Table sheet trigger
             val readinessRatio = (state.readinessResult.score / 100f).coerceIn(0f, 1f)
@@ -385,10 +423,11 @@ fun AiChatInsightsSection(
                     }
                 }
             }
+            }
 
             // Upgraded Actionable Recommendations
             if (state.report.recommendations.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)) {
+                item(key = "recommendations_header") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -406,23 +445,27 @@ fun AiChatInsightsSection(
                             color = colors.onSurfaceVariant
                         )
                     }
-                    state.report.recommendations.forEach { rec ->
-                        RecommendationCard(
-                            rec = rec,
-                            onOpenTracker = {
-                                HealthHaptics.selectionTick(view, hapticsEnabled)
-                                onNavigateToFitness(rec.targetTab)
-                            },
-                            onAskCoach = {
-                                HealthHaptics.confirm(view, hapticsEnabled)
-                                vm.askCoachAboutRecommendation(rec)
-                            }
-                        )
-                    }
+                }
+                items(
+                    items = state.report.recommendations,
+                    key = { rec -> "rec_${rec.id}" }
+                ) { rec ->
+                    RecommendationCard(
+                        rec = rec,
+                        onOpenTracker = {
+                            HealthHaptics.selectionTick(view, hapticsEnabled)
+                            onNavigateToFitness(rec.targetTab)
+                        },
+                        onAskCoach = {
+                            HealthHaptics.confirm(view, hapticsEnabled)
+                            vm.askCoachAboutRecommendation(rec)
+                        }
+                    )
                 }
             }
 
             // AI Health Coach Studio: Mode Switcher (Standard vs Smart), Quick Prompts, & Structured Chat
+            item(key = "coach_studio_header") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -546,11 +589,18 @@ fun AiChatInsightsSection(
                         }
                     }
                 }
+            }
+            }
 
-                state.coachMessages.forEach { msg ->
-                    ChatBubble(message = msg)
-                }
+            itemsIndexed(
+                items = state.coachMessages,
+                key = { index, msg -> "coach_msg_${index}_${msg.role}" }
+            ) { _, msg ->
+                ChatBubble(message = msg)
+            }
 
+            if (state.coachState !is GeminiCoachUiState.Idle && state.coachState !is GeminiCoachUiState.Success) {
+                item(key = "coach_active_status") {
                 when (val cs = state.coachState) {
                     is GeminiCoachUiState.Loading -> {
                         Surface(
@@ -644,9 +694,12 @@ fun AiChatInsightsSection(
                     GeminiCoachUiState.Idle,
                     is GeminiCoachUiState.Success -> Unit
                 }
+                }
             }
 
-            Spacer(modifier = Modifier.height(HealthSpacing.Xs))
+            item(key = "transcript_bottom_spacer") {
+                Spacer(modifier = Modifier.height(HealthSpacing.Xs))
+            }
         }
 
         // Single-owner bottom footer: voice banner, photo preview, slim multimodal composer, & optional nav pill
@@ -969,6 +1022,7 @@ private fun AttachedPhotoPreviewBar(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun IntegratedComposerBar(
     promptInput: String,
@@ -1052,6 +1106,12 @@ private fun IntegratedComposerBar(
                 textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
                 cursorBrush = SolidColor(colors.primary),
                 maxLines = 3,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(
+                    onSend = {
+                        if (canSend) onSendClick()
+                    }
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("gemini_coach_input")
@@ -1068,59 +1128,54 @@ private fun IntegratedComposerBar(
             canSend -> colors.onPrimary
             else -> colors.onSecondaryContainer
         }
-
-        val currentSend by rememberUpdatedState(onSendClick)
-        val currentVoiceToggle by rememberUpdatedState(onVoiceToggle)
-        val currentVoiceStart by rememberUpdatedState(onVoiceStart)
-        val currentVoiceStop by rememberUpdatedState(onVoiceStop)
-        val currentCanSend by rememberUpdatedState(canSend)
+        val showSendIcon = canSend && !isListening
+        val actionDescription = when {
+            isListening -> "Stop voice dictation"
+            showSendIcon -> "Send prompt (hold for voice)"
+            else -> "Tap or hold to speak"
+        }
 
         Box(
             modifier = Modifier
                 .size(HealthSpacing.TouchTarget)
                 .clip(CircleShape)
                 .background(actionBg)
-                .pointerInput(Unit) {
-                    var longPressTriggered = false
-                    detectTapGestures(
-                        onTap = {
-                            if (currentCanSend) {
-                                currentSend()
-                            } else {
-                                currentVoiceToggle()
-                            }
-                        },
-                        onLongPress = {
-                            longPressTriggered = true
-                            currentVoiceStart()
-                        },
-                        onPress = {
-                            longPressTriggered = false
-                            try {
-                                tryAwaitRelease()
-                            } finally {
-                                if (longPressTriggered) {
-                                    longPressTriggered = false
-                                    currentVoiceStop()
-                                }
-                            }
+                .combinedClickable(
+                    role = Role.Button,
+                    onClickLabel = if (showSendIcon) "Send prompt" else if (isListening) "Stop listening" else "Speak",
+                    onLongClickLabel = "Voice dictation",
+                    onClick = {
+                        if (showSendIcon) {
+                            onSendClick()
+                        } else {
+                            onVoiceToggle()
                         }
-                    )
+                    },
+                    onLongClick = {
+                        if (isListening) {
+                            onVoiceStop()
+                        } else {
+                            onVoiceStart()
+                        }
+                    }
+                )
+                .semantics {
+                    contentDescription = actionDescription
                 }
                 .testTag("gemini_coach_send_button"),
             contentAlignment = Alignment.Center
         ) {
-            if (canSend && !isListening) {
+            if (showSendIcon) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.Send,
-                    contentDescription = "Send prompt (hold for voice)",
+                    contentDescription = null,
                     tint = actionTint,
                     modifier = Modifier.size(20.dp)
                 )
             } else {
                 Icon(
                     painter = painterResource(R.drawable.ic_mic),
-                    contentDescription = "Tap or hold to speak",
+                    contentDescription = null,
                     tint = actionTint,
                     modifier = Modifier.size(20.dp)
                 )

@@ -17,6 +17,7 @@ import com.healthindia360.app.data.HydrationPoint
 import com.healthindia360.app.python.ExerciseBridge
 import com.healthindia360.app.python.InsightsBridge
 import com.healthindia360.app.sync.HealthSyncManager
+import com.healthindia360.app.widget.triggerWellnessWidgetUpdate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -102,6 +103,7 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
                 id
             }
             refresh()
+            triggerWellnessWidgetUpdate(getApplication())
             syncManager()?.notifyLocalMutation(namespace = "exercise", mutatedIds = listOf(addedId))
         }
     }
@@ -127,6 +129,7 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
                 id
             }
             refresh()
+            triggerWellnessWidgetUpdate(getApplication())
             syncManager()?.notifyLocalMutation(namespace = "exercise", mutatedIds = listOf(addedId))
         }
     }
@@ -165,6 +168,7 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
                 InsightsBridge.clearPythonCache()
             }
             refresh()
+            triggerWellnessWidgetUpdate(getApplication())
             syncManager()?.notifyLocalMutation(namespace = "exercise", deletedIds = listOf(id))
         }
     }
@@ -192,6 +196,7 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
                 todaysIds
             }
             refresh()
+            triggerWellnessWidgetUpdate(getApplication())
             if (removedIds.isNotEmpty()) {
                 syncManager()?.notifyLocalMutation(namespace = "exercise", deletedIds = removedIds)
             }

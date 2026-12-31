@@ -148,4 +148,108 @@ class WellnessWidgetStateTest {
         assertFalse(snapshot.reminderSummaryText.contains("Vitamin"))
         assertFalse(snapshot.reminderSummaryText.contains("Omega"))
     }
+
+    @Test
+    fun `extended widget snapshot aggregates hydration steps exercise sleep and readiness safely`() {
+        val waterEntries = listOf(
+            com.healthindia360.app.data.WaterEntry("w1", "08:00", 500, "2026-12-28", com.healthindia360.app.data.WaterEntry.EntryType.ONE_OFF, true, null),
+            com.healthindia360.app.data.WaterEntry("w2", "11:00", 500, "2026-12-28", com.healthindia360.app.data.WaterEntry.EntryType.HOURLY, false, "sch1"),
+            com.healthindia360.app.data.WaterEntry("w_old", "20:00", 1000, "2026-12-27", com.healthindia360.app.data.WaterEntry.EntryType.ONE_OFF, true, null)
+        )
+        val stepEntries = listOf(
+            StepEntry(id = "s1", steps = 4000, date = "2026-12-28", walkType = WalkType.BRISK, time = "09:00")
+        )
+        val exerciseEntries = listOf(
+            com.healthindia360.app.data.ExerciseEntry(id = "e1", minutes = 20, date = "2026-12-28", time = "07:00"),
+            com.healthindia360.app.data.ExerciseEntry(id = "e2", minutes = 10, date = "2026-12-28", time = "18:00")
+        )
+        val sleepEntries = listOf(
+            com.healthindia360.app.data.SleepEntry(id = "sl1", dateKey = "2026-12-28", bedtime = "23:00", wakeTime = "06:30", durationMinutes = 450)
+        )
+        val reminders = listOf(
+            MedicineReminder(
+                id = "r1",
+                medicineName = "ConfidentialMedicine",
+                dosage = "650mg",
+                time = "14:00",
+                scheduleNote = "OCR Rx Note INR 999",
+                enabled = true,
+                takenToday = false
+            )
+        )
+
+        val extended = com.healthindia360.app.widget.mapToExtendedWellnessWidgetSnapshot(
+            waterEntries = waterEntries,
+            waterGoalMl = 2000,
+            stepEntries = stepEntries,
+            stepsGoal = 8000,
+            exerciseEntries = exerciseEntries,
+            exerciseGoalMinutes = 30,
+            sleepEntries = sleepEntries,
+            sleepGoalHours = 8.0,
+            reminders = reminders,
+            todayDate = "2026-12-28",
+            currentMinuteOfDay = 10 * 60
+        )
+
+        assertEquals(500, extended.waterMl)
+        assertEquals(25, extended.waterPercent)
+        assertEquals("500 ml", extended.waterShortText)
+        assertEquals(4000, extended.base.todaySteps)
+        assertEquals(30, extended.exerciseMinutes)
+        assertEquals(100, extended.exercisePercent)
+        assertEquals(2, extended.exerciseSessions)
+        assertEquals(450, extended.sleepMinutes)
+        assertEquals("7.5h", extended.sleepHoursLabel)
+        assertEquals(1, extended.base.dueReminderCount)
+        assertEquals("2:00 PM", extended.base.nextReminderTimeLabel)
+        org.junit.Assert.assertTrue(extended.readinessScore in 1..100)
+
+        val allText = listOfNotNull(
+            extended.base.stepsSummaryText,
+            extended.base.reminderSummaryText,
+            extended.waterSummaryText,
+            extended.exerciseSummaryText,
+            extended.sleepSummaryText,
+            extended.readinessStatus
+        ).joinToString(" | ")
+        assertFalse(allText.contains("ConfidentialMedicine"))
+        assertFalse(allText.contains("650mg"))
+        assertFalse(allText.contains("OCR"))
+        assertFalse(allText.contains("999"))
+    }
+
+    @Test
+    fun `resize tiers adapt continuously across compact strip medium and expanded bounds`() {
+        assertEquals(
+            com.healthindia360.app.widget.WidgetSizeTier.TINY,
+            com.healthindia360.app.widget.resolveWidgetSizeTier(
+                androidx.compose.ui.unit.DpSize(androidx.compose.ui.unit.Dp(90f), androidx.compose.ui.unit.Dp(90f))
+            )
+        )
+        assertEquals(
+            com.healthindia360.app.widget.WidgetSizeTier.STRIP,
+            com.healthindia360.app.widget.resolveWidgetSizeTier(
+                androidx.compose.ui.unit.DpSize(androidx.compose.ui.unit.Dp(260f), androidx.compose.ui.unit.Dp(96f))
+            )
+        )
+        assertEquals(
+            com.healthindia360.app.widget.WidgetSizeTier.COMPACT,
+            com.healthindia360.app.widget.resolveWidgetSizeTier(
+                androidx.compose.ui.unit.DpSize(androidx.compose.ui.unit.Dp(170f), androidx.compose.ui.unit.Dp(170f))
+            )
+        )
+        assertEquals(
+            com.healthindia360.app.widget.WidgetSizeTier.MEDIUM,
+            com.healthindia360.app.widget.resolveWidgetSizeTier(
+                androidx.compose.ui.unit.DpSize(androidx.compose.ui.unit.Dp(290f), androidx.compose.ui.unit.Dp(180f))
+            )
+        )
+        assertEquals(
+            com.healthindia360.app.widget.WidgetSizeTier.EXPANDED,
+            com.healthindia360.app.widget.resolveWidgetSizeTier(
+                androidx.compose.ui.unit.DpSize(androidx.compose.ui.unit.Dp(340f), androidx.compose.ui.unit.Dp(290f))
+            )
+        )
+    }
 }

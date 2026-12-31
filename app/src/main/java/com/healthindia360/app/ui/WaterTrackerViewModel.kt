@@ -12,6 +12,7 @@ import com.healthindia360.app.data.WaterEntry
 import com.healthindia360.app.python.InsightsBridge
 import com.healthindia360.app.python.PythonBridge
 import com.healthindia360.app.sync.HealthSyncManager
+import com.healthindia360.app.widget.triggerWellnessWidgetUpdate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -102,6 +103,7 @@ class WaterTrackerViewModel(app: Application) : AndroidViewModel(app) {
                 id
             }
             refresh()
+            triggerWellnessWidgetUpdate(getApplication())
             syncManager()?.notifyLocalMutation(namespace = "water", mutatedIds = listOf(addedId))
         }
     }
@@ -123,6 +125,7 @@ class WaterTrackerViewModel(app: Application) : AndroidViewModel(app) {
                 slots.map { it.id }
             }
             refresh()
+            triggerWellnessWidgetUpdate(getApplication())
             if (addedIds.isNotEmpty()) {
                 syncManager()?.notifyLocalMutation(namespace = "water", mutatedIds = addedIds)
             }
@@ -172,6 +175,7 @@ class WaterTrackerViewModel(app: Application) : AndroidViewModel(app) {
                 InsightsBridge.clearPythonCache()
             }
             refresh()
+            triggerWellnessWidgetUpdate(getApplication())
             syncManager()?.notifyLocalMutation(namespace = "water", deletedIds = listOf(id))
         }
     }
@@ -188,6 +192,7 @@ class WaterTrackerViewModel(app: Application) : AndroidViewModel(app) {
                 targetIds
             }
             refresh()
+            triggerWellnessWidgetUpdate(getApplication())
             if (removedIds.isNotEmpty()) {
                 syncManager()?.notifyLocalMutation(namespace = "water", deletedIds = removedIds)
             }
@@ -202,6 +207,7 @@ class WaterTrackerViewModel(app: Application) : AndroidViewModel(app) {
                 InsightsBridge.clearPythonCache()
             }
             refresh()
+            triggerWellnessWidgetUpdate(getApplication())
             syncManager()?.notifyLocalMutation(namespace = "water", mutatedIds = listOf(id))
         }
     }
@@ -214,6 +220,7 @@ class WaterTrackerViewModel(app: Application) : AndroidViewModel(app) {
                 InsightsBridge.clearPythonCache()
             }
             refresh()
+            triggerWellnessWidgetUpdate(getApplication())
             syncManager()?.notifyLocalMutation(goalsChanged = true)
         }
     }

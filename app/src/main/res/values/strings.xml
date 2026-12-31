@@ -35,9 +35,15 @@
     <string name="calorie_calculator_title">Calorie Calculator</string>
     <string name="calorie_calculator_subtitle">Estimated daily maintenance energy using the Mifflin-St Jeor formula.</string>
     <string name="calorie_non_medical_note">Estimation note: Daily calorie figures are general wellness estimates for adults and are not medical or dietary prescriptions.</string>
-    <string name="widget_summary_title">Health India 360</string>
-    <string name="widget_summary_description">Shows today\'s activity steps and next medication reminder count/time without exposing sensitive records.</string>
+    <string name="widget_summary_title">Daily Wellness Hub</string>
+    <string name="widget_summary_description">Resizable wellness hub showing readiness, steps, hydration, sleep, and non-sensitive reminder timing.</string>
+    <string name="widget_custom_focus_title">Custom Focus</string>
+    <string name="widget_custom_focus_description">Customizable widget where you choose metrics, quick actions, colors, and corner geometry.</string>
+    <string name="widget_fitness_live_title">Fitness &amp; Hydration</string>
+    <string name="widget_fitness_live_description">Live hydration and activity progress with one-tap +250 ml and +500 steps actions.</string>
+    <string name="widget_care_tools_title">Care &amp; Quick Dock</string>
+    <string name="widget_care_tools_description">Non-sensitive reminder status with direct shortcuts to Medications, AI Coach, Bills, and Utilities.</string>
     <string name="widget_steps_label">Activity</string>
     <string name="widget_reminders_label">Reminders</string>
-    <string name="widget_open_app_hint">Tap to open</string>
+    <string name="widget_open_app_hint">Tap to customize or open</string>
 </resources>

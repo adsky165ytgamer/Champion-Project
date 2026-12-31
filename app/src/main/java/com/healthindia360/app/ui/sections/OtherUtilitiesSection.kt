@@ -4,7 +4,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -69,6 +72,8 @@ import com.projectdown.stack.optimizer.AnimationBudget
 import com.projectdown.stack.ui.auroraMeshBackground
 import java.text.NumberFormat
 import java.util.Locale
+import kotlin.math.floor
+import kotlin.math.roundToInt
 
 /**
  * Dedicated "Other Utilities" section accessible from the Sections menu.
@@ -88,41 +93,71 @@ fun OtherUtilitiesSection(
 
     var unitSystem by rememberSaveable { mutableStateOf(MeasurementSystem.METRIC) }
 
-    // BMI Calculator inputs
-    var bmiHeightCmText by rememberSaveable { mutableStateOf("170") }
-    var bmiWeightKgText by rememberSaveable { mutableStateOf("68") }
-    var bmiHeightFeetText by rememberSaveable { mutableStateOf("5") }
-    var bmiHeightInchesText by rememberSaveable { mutableStateOf("7") }
-    var bmiWeightLbsText by rememberSaveable { mutableStateOf("150") }
+    // Shared height & weight inputs synced across both BMI and Calorie calculators
+    var heightCmText by rememberSaveable { mutableStateOf("170") }
+    var weightKgText by rememberSaveable { mutableStateOf("68") }
+    var heightFeetText by rememberSaveable { mutableStateOf("5") }
+    var heightInchesText by rememberSaveable { mutableStateOf("7") }
+    var weightLbsText by rememberSaveable { mutableStateOf("150") }
 
-    // Calorie Calculator inputs
+    // Calorie Calculator specific inputs
     var calAgeText by rememberSaveable { mutableStateOf("28") }
-    var calHeightCmText by rememberSaveable { mutableStateOf("170") }
-    var calWeightKgText by rememberSaveable { mutableStateOf("68") }
-    var calHeightFeetText by rememberSaveable { mutableStateOf("5") }
-    var calHeightInchesText by rememberSaveable { mutableStateOf("7") }
-    var calWeightLbsText by rememberSaveable { mutableStateOf("150") }
     var calSex by rememberSaveable { mutableStateOf(BiologicalSex.MALE) }
     var calActivity by rememberSaveable { mutableStateOf(CalorieActivityLevel.MODERATE) }
 
+    fun switchUnitSystem(target: MeasurementSystem) {
+        if (target == unitSystem) return
+        when (target) {
+            MeasurementSystem.IMPERIAL -> {
+                heightCmText.toDoubleOrNull()?.let { cm ->
+                    if (cm > 0.0 && cm.isFinite()) {
+                        val (ft, inches) = cmToFeetAndInches(cm)
+                        heightFeetText = ft.toString()
+                        heightInchesText = formatCompactNumber(inches)
+                    }
+                }
+                weightKgText.toDoubleOrNull()?.let { kg ->
+                    if (kg > 0.0 && kg.isFinite()) {
+                        weightLbsText = formatCompactNumber(kgToPounds(kg))
+                    }
+                }
+            }
+            MeasurementSystem.METRIC -> {
+                val ft = heightFeetText.toDoubleOrNull()
+                val inches = heightInchesText.ifBlank { "0" }.toDoubleOrNull()
+                if (ft != null && inches != null) {
+                    BmiCalculator.feetAndInchesToCm(ft, inches)?.let { cm ->
+                        heightCmText = formatCompactNumber(cm)
+                    }
+                }
+                weightLbsText.toDoubleOrNull()?.let { lbs ->
+                    BmiCalculator.poundsToKg(lbs)?.let { kg ->
+                        weightKgText = formatCompactNumber(kg)
+                    }
+                }
+            }
+        }
+        unitSystem = target
+    }
+
     val bmiResult = remember(
         unitSystem,
-        bmiHeightCmText,
-        bmiWeightKgText,
-        bmiHeightFeetText,
-        bmiHeightInchesText,
-        bmiWeightLbsText
+        heightCmText,
+        weightKgText,
+        heightFeetText,
+        heightInchesText,
+        weightLbsText
     ) {
         when (unitSystem) {
             MeasurementSystem.METRIC -> {
-                val cm = bmiHeightCmText.toDoubleOrNull()
-                val kg = bmiWeightKgText.toDoubleOrNull()
+                val cm = heightCmText.toDoubleOrNull()
+                val kg = weightKgText.toDoubleOrNull()
                 if (cm != null && kg != null) BmiCalculator.calculateMetric(cm, kg) else null
             }
             MeasurementSystem.IMPERIAL -> {
-                val ft = bmiHeightFeetText.toDoubleOrNull()
-                val inches = bmiHeightInchesText.ifBlank { "0" }.toDoubleOrNull()
-                val lbs = bmiWeightLbsText.toDoubleOrNull()
+                val ft = heightFeetText.toDoubleOrNull()
+                val inches = heightInchesText.ifBlank { "0" }.toDoubleOrNull()
+                val lbs = weightLbsText.toDoubleOrNull()
                 if (ft != null && inches != null && lbs != null) {
                     BmiCalculator.calculateImperial(ft, inches, lbs)
                 } else {
@@ -135,11 +170,11 @@ fun OtherUtilitiesSection(
     val calorieResult = remember(
         unitSystem,
         calAgeText,
-        calHeightCmText,
-        calWeightKgText,
-        calHeightFeetText,
-        calHeightInchesText,
-        calWeightLbsText,
+        heightCmText,
+        weightKgText,
+        heightFeetText,
+        heightInchesText,
+        weightLbsText,
         calSex,
         calActivity
     ) {
@@ -149,8 +184,8 @@ fun OtherUtilitiesSection(
         } else {
             when (unitSystem) {
                 MeasurementSystem.METRIC -> {
-                    val cm = calHeightCmText.toDoubleOrNull()
-                    val kg = calWeightKgText.toDoubleOrNull()
+                    val cm = heightCmText.toDoubleOrNull()
+                    val kg = weightKgText.toDoubleOrNull()
                     if (cm != null && kg != null) {
                         CalorieCalculator.calculateMetric(age, cm, kg, calSex, calActivity)
                     } else {
@@ -158,9 +193,9 @@ fun OtherUtilitiesSection(
                     }
                 }
                 MeasurementSystem.IMPERIAL -> {
-                    val ft = calHeightFeetText.toDoubleOrNull()
-                    val inches = calHeightInchesText.ifBlank { "0" }.toDoubleOrNull()
-                    val lbs = calWeightLbsText.toDoubleOrNull()
+                    val ft = heightFeetText.toDoubleOrNull()
+                    val inches = heightInchesText.ifBlank { "0" }.toDoubleOrNull()
+                    val lbs = weightLbsText.toDoubleOrNull()
                     if (ft != null && inches != null && lbs != null) {
                         CalorieCalculator.calculateImperial(age, ft, inches, lbs, calSex, calActivity)
                     } else {
@@ -174,17 +209,12 @@ fun OtherUtilitiesSection(
     fun resetDefaults() {
         HealthHaptics.confirm(view, hapticsEnabled)
         unitSystem = MeasurementSystem.METRIC
-        bmiHeightCmText = "170"
-        bmiWeightKgText = "68"
-        bmiHeightFeetText = "5"
-        bmiHeightInchesText = "7"
-        bmiWeightLbsText = "150"
+        heightCmText = "170"
+        weightKgText = "68"
+        heightFeetText = "5"
+        heightInchesText = "7"
+        weightLbsText = "150"
         calAgeText = "28"
-        calHeightCmText = "170"
-        calWeightKgText = "68"
-        calHeightFeetText = "5"
-        calHeightInchesText = "7"
-        calWeightLbsText = "150"
         calSex = BiologicalSex.MALE
         calActivity = CalorieActivityLevel.MODERATE
     }
@@ -247,7 +277,7 @@ fun OtherUtilitiesSection(
                         checked = unitSystem == system,
                         onCheckedChange = {
                             HealthHaptics.selectionTick(view, hapticsEnabled)
-                            unitSystem = system
+                            switchUnitSystem(system)
                         },
                         colors = ToggleButtonDefaults.tonalToggleButtonColors(),
                         shapes = if (index == 0) {
@@ -306,9 +336,9 @@ fun OtherUtilitiesSection(
                             horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
                         ) {
                             OutlinedTextField(
-                                value = bmiHeightCmText,
-                                onValueChange = { bmiHeightCmText = filterDecimalInput(it) },
-                                label = { Text("Height (cm)") },
+                                value = heightCmText,
+                                onValueChange = { heightCmText = filterDecimalInput(it) },
+                                label = { Text("Height (cm)", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = KeyboardType.Decimal,
@@ -319,9 +349,9 @@ fun OtherUtilitiesSection(
                                     .testTag("bmi_height_cm_input")
                             )
                             OutlinedTextField(
-                                value = bmiWeightKgText,
-                                onValueChange = { bmiWeightKgText = filterDecimalInput(it) },
-                                label = { Text("Weight (kg)") },
+                                value = weightKgText,
+                                onValueChange = { weightKgText = filterDecimalInput(it) },
+                                label = { Text("Weight (kg)", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = KeyboardType.Decimal,
@@ -333,50 +363,17 @@ fun OtherUtilitiesSection(
                             )
                         }
                     } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
-                        ) {
-                            OutlinedTextField(
-                                value = bmiHeightFeetText,
-                                onValueChange = { bmiHeightFeetText = filterDigitsInput(it) },
-                                label = { Text("Feet") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Number,
-                                    imeAction = ImeAction.Next
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("bmi_height_ft_input")
-                            )
-                            OutlinedTextField(
-                                value = bmiHeightInchesText,
-                                onValueChange = { bmiHeightInchesText = filterDecimalInput(it) },
-                                label = { Text("Inches") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Decimal,
-                                    imeAction = ImeAction.Next
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("bmi_height_in_input")
-                            )
-                            OutlinedTextField(
-                                value = bmiWeightLbsText,
-                                onValueChange = { bmiWeightLbsText = filterDecimalInput(it) },
-                                label = { Text("Weight (lbs)") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Decimal,
-                                    imeAction = ImeAction.Done
-                                ),
-                                modifier = Modifier
-                                    .weight(1.2f)
-                                    .testTag("bmi_weight_lbs_input")
-                            )
-                        }
+                        ImperialHeightWeightFields(
+                            feetText = heightFeetText,
+                            onFeetChange = { heightFeetText = filterDigitsInput(it) },
+                            inchesText = heightInchesText,
+                            onInchesChange = { heightInchesText = filterDecimalInput(it) },
+                            weightLbsText = weightLbsText,
+                            onWeightLbsChange = { weightLbsText = filterDecimalInput(it) },
+                            feetTestTag = "bmi_height_ft_input",
+                            inchesTestTag = "bmi_height_in_input",
+                            weightTestTag = "bmi_weight_lbs_input"
+                        )
                     }
 
                     val categoryTint: (BmiCategory) -> Pair<Color, Color> = { cat ->
@@ -590,9 +587,9 @@ fun OtherUtilitiesSection(
                             horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
                         ) {
                             OutlinedTextField(
-                                value = calHeightCmText,
-                                onValueChange = { calHeightCmText = filterDecimalInput(it) },
-                                label = { Text("Height (cm)") },
+                                value = heightCmText,
+                                onValueChange = { heightCmText = filterDecimalInput(it) },
+                                label = { Text("Height (cm)", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = KeyboardType.Decimal,
@@ -603,9 +600,9 @@ fun OtherUtilitiesSection(
                                     .testTag("calorie_height_cm_input")
                             )
                             OutlinedTextField(
-                                value = calWeightKgText,
-                                onValueChange = { calWeightKgText = filterDecimalInput(it) },
-                                label = { Text("Weight (kg)") },
+                                value = weightKgText,
+                                onValueChange = { weightKgText = filterDecimalInput(it) },
+                                label = { Text("Weight (kg)", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = KeyboardType.Decimal,
@@ -617,50 +614,17 @@ fun OtherUtilitiesSection(
                             )
                         }
                     } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
-                        ) {
-                            OutlinedTextField(
-                                value = calHeightFeetText,
-                                onValueChange = { calHeightFeetText = filterDigitsInput(it) },
-                                label = { Text("Feet") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Number,
-                                    imeAction = ImeAction.Next
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("calorie_height_ft_input")
-                            )
-                            OutlinedTextField(
-                                value = calHeightInchesText,
-                                onValueChange = { calHeightInchesText = filterDecimalInput(it) },
-                                label = { Text("Inches") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Decimal,
-                                    imeAction = ImeAction.Next
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("calorie_height_in_input")
-                            )
-                            OutlinedTextField(
-                                value = calWeightLbsText,
-                                onValueChange = { calWeightLbsText = filterDecimalInput(it) },
-                                label = { Text("Weight (lbs)") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Decimal,
-                                    imeAction = ImeAction.Done
-                                ),
-                                modifier = Modifier
-                                    .weight(1.2f)
-                                    .testTag("calorie_weight_lbs_input")
-                            )
-                        }
+                        ImperialHeightWeightFields(
+                            feetText = heightFeetText,
+                            onFeetChange = { heightFeetText = filterDigitsInput(it) },
+                            inchesText = heightInchesText,
+                            onInchesChange = { heightInchesText = filterDecimalInput(it) },
+                            weightLbsText = weightLbsText,
+                            onWeightLbsChange = { weightLbsText = filterDecimalInput(it) },
+                            feetTestTag = "calorie_height_ft_input",
+                            inchesTestTag = "calorie_height_in_input",
+                            weightTestTag = "calorie_weight_lbs_input"
+                        )
                     }
 
                     // Activity Level selector
@@ -756,9 +720,11 @@ fun OtherUtilitiesSection(
                                     modifier = Modifier.testTag("calorie_result_value")
                                 )
                                 HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.35f))
-                                Row(
+                                @OptIn(ExperimentalLayoutApi::class)
+                                FlowRow(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                    horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Lg),
+                                    verticalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
                                 ) {
                                     CalorieSubMetric(
                                         label = "Basal (BMR)",
@@ -810,6 +776,141 @@ private fun CalorieSubMetric(label: String, value: String) {
             fontWeight = FontWeight.SemiBold,
             color = colors.onSurface
         )
+    }
+}
+
+@Composable
+private fun ImperialHeightWeightFields(
+    feetText: String,
+    onFeetChange: (String) -> Unit,
+    inchesText: String,
+    onInchesChange: (String) -> Unit,
+    weightLbsText: String,
+    onWeightLbsChange: (String) -> Unit,
+    feetTestTag: String,
+    inchesTestTag: String,
+    weightTestTag: String
+) {
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val compact = maxWidth < 340.dp
+        if (compact) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
+                ) {
+                    OutlinedTextField(
+                        value = feetText,
+                        onValueChange = onFeetChange,
+                        label = { Text("Feet", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                            imeAction = ImeAction.Next
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag(feetTestTag)
+                    )
+                    OutlinedTextField(
+                        value = inchesText,
+                        onValueChange = onInchesChange,
+                        label = { Text("Inches", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Decimal,
+                            imeAction = ImeAction.Next
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag(inchesTestTag)
+                    )
+                }
+                OutlinedTextField(
+                    value = weightLbsText,
+                    onValueChange = onWeightLbsChange,
+                    label = { Text("Weight (lbs)", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal,
+                        imeAction = ImeAction.Done
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag(weightTestTag)
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
+            ) {
+                OutlinedTextField(
+                    value = feetText,
+                    onValueChange = onFeetChange,
+                    label = { Text("Feet", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Next
+                    ),
+                    modifier = Modifier
+                        .weight(0.9f)
+                        .testTag(feetTestTag)
+                )
+                OutlinedTextField(
+                    value = inchesText,
+                    onValueChange = onInchesChange,
+                    label = { Text("Inches", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal,
+                        imeAction = ImeAction.Next
+                    ),
+                    modifier = Modifier
+                        .weight(0.95f)
+                        .testTag(inchesTestTag)
+                )
+                OutlinedTextField(
+                    value = weightLbsText,
+                    onValueChange = onWeightLbsChange,
+                    label = { Text("Weight (lbs)", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal,
+                        imeAction = ImeAction.Done
+                    ),
+                    modifier = Modifier
+                        .weight(1.35f)
+                        .testTag(weightTestTag)
+                )
+            }
+        }
+    }
+}
+
+private fun cmToFeetAndInches(cm: Double): Pair<Int, Double> {
+    val totalInches = cm / 2.54
+    var feet = floor(totalInches / 12.0).toInt()
+    var inches = ((totalInches - feet * 12.0) * 10.0).roundToInt() / 10.0
+    if (inches >= 12.0) {
+        feet += 1
+        inches = 0.0
+    }
+    return feet to inches
+}
+
+private fun kgToPounds(kg: Double): Double = kg / 0.45359237
+
+private fun formatCompactNumber(value: Double): String {
+    val rounded = (value * 10.0).roundToInt() / 10.0
+    return if (rounded % 1.0 == 0.0) {
+        rounded.toInt().toString()
+    } else {
+        String.format(Locale.US, "%.1f", rounded)
     }
 }
 

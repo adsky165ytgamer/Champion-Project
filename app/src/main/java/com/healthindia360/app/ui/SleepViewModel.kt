@@ -15,6 +15,7 @@ import com.healthindia360.app.python.InsightsBridge
 import com.healthindia360.app.python.SleepBridge
 import com.healthindia360.app.reminder.SleepReminders
 import com.healthindia360.app.sync.HealthSyncManager
+import com.healthindia360.app.widget.triggerWellnessWidgetUpdate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -102,6 +103,7 @@ class SleepViewModel(app: Application) : AndroidViewModel(app) {
             if (savedId != null) {
                 _state.update { it.copy(lastDeleted = null) }
                 refresh()
+                triggerWellnessWidgetUpdate(getApplication())
                 syncManager()?.notifyLocalMutation(namespace = "sleep", mutatedIds = listOf(savedId))
             }
         }
@@ -125,6 +127,7 @@ class SleepViewModel(app: Application) : AndroidViewModel(app) {
             }
             _state.update { it.copy(lastDeleted = removed) }
             refresh()
+            triggerWellnessWidgetUpdate(getApplication())
             syncManager()?.notifyLocalMutation(namespace = "sleep", deletedIds = listOf(id))
         }
     }
@@ -139,6 +142,7 @@ class SleepViewModel(app: Application) : AndroidViewModel(app) {
             }
             _state.update { it.copy(lastDeleted = null) }
             refresh()
+            triggerWellnessWidgetUpdate(getApplication())
             syncManager()?.notifyLocalMutation(namespace = "sleep", mutatedIds = listOf(restoredId))
         }
     }
@@ -154,6 +158,7 @@ class SleepViewModel(app: Application) : AndroidViewModel(app) {
                 invalidateCaches()
             }
             refresh()
+            triggerWellnessWidgetUpdate(getApplication())
             syncManager()?.notifyLocalMutation(goalsChanged = true)
         }
     }

@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
@@ -114,6 +115,7 @@ fun AccountSystemSheet(
     var confirmClearCloud by rememberSaveable { mutableStateOf(false) }
     var confirmSignOut by rememberSaveable { mutableStateOf(false) }
     var confirmResetLocal by rememberSaveable { mutableStateOf(false) }
+    var showHomeWidgetsSheet by rememberSaveable { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -492,6 +494,23 @@ fun AccountSystemSheet(
                 }
             }
 
+            OutlinedButton(
+                onClick = { showHomeWidgetsSheet = true },
+                shapes = ButtonDefaults.shapes(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = HealthSpacing.TouchTarget)
+                    .testTag("account_open_widgets_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Edit,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.size(6.dp))
+                Text("Home screen widgets (4)", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(HealthSpacing.Sm)
@@ -577,6 +596,12 @@ fun AccountSystemSheet(
             dismissButton = {
                 TextButton(onClick = { confirmSignOut = false }) { Text("Cancel") }
             }
+        )
+    }
+
+    if (showHomeWidgetsSheet) {
+        com.healthindia360.app.widget.HomeScreenWidgetsSheet(
+            onDismiss = { showHomeWidgetsSheet = false }
         )
     }
 }

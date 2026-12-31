@@ -131,10 +131,11 @@
             </intent-filter>
         </receiver>
 
-        <!-- Jetpack Glance home-screen summary widget -->
+        <!-- Jetpack Glance home-screen widget suite (4 resizable, customizable widgets) -->
         <receiver
             android:name=".widget.HealthSummaryWidgetReceiver"
-            android:exported="false">
+            android:exported="false"
+            android:label="@string/widget_summary_title">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -142,6 +143,52 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/health_summary_widget_info" />
         </receiver>
+
+        <receiver
+            android:name=".widget.CustomFocusWidgetReceiver"
+            android:exported="false"
+            android:label="@string/widget_custom_focus_title">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/custom_focus_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.HydrationStepsWidgetReceiver"
+            android:exported="false"
+            android:label="@string/widget_fitness_live_title">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/hydration_steps_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.CareToolsWidgetReceiver"
+            android:exported="false"
+            android:label="@string/widget_care_tools_title">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/care_tools_widget_info" />
+        </receiver>
+
+        <activity
+            android:name=".widget.WidgetConfigActivity"
+            android:exported="true"
+            android:label="@string/widget_custom_focus_title"
+            android:theme="@style/Theme.HealthIndia360">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
 
         <activity
             android:name=".MainActivity"

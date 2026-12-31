@@ -7,9 +7,10 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -46,7 +47,9 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -68,6 +71,7 @@ import com.healthindia360.app.ui.theme.LocalHapticsEnabled
 import com.healthindia360.app.ui.theme.LocalIsDarkTheme
 import com.healthindia360.app.ui.theme.TabularMonoStyle
 import com.projectdown.stack.optimizer.AnimationBudget
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -138,7 +142,11 @@ fun HomeWidgetGridCanvas(
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val cellWidth = ((maxWidth - gap * (columns - 1)) / columns).coerceAtLeast(60.dp)
-        val cellHeight = cellWidth.coerceIn(82.dp, 114.dp)
+        val cellHeight = if (editMode) {
+            cellWidth.coerceIn(100.dp, 118.dp)
+        } else {
+            cellWidth.coerceIn(82.dp, 114.dp)
+        }
         val gapPx = with(density) { gap.toPx() }
         val cellWidthPx = with(density) { cellWidth.toPx() }
         val cellHeightPx = with(density) { cellHeight.toPx() }
@@ -351,78 +359,161 @@ fun HomeWidgetGridCanvas(
                             )
                             .testTag("home_widget_${placement.id.key}")
                     ) {
+                        // Single always-mounted pointerInput so flipping editMode on long-press never cancels the active drag.
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .clip(RoundedCornerShape(cardCorner))
-                                .then(
-                                    if (!editMode) {
-                                        Modifier.pointerInput(placement.id) {
-                                            detectDragGesturesAfterLongPress(
-                                                onDragStart = {
-                                                    if (!latestEditMode) {
-                                                        HealthHaptics.confirm(view, hapticsEnabled)
-                                                        latestEnterEdit()
-                                                        localDragX = 0f
-                                                        localDragY = 0f
-                                                        val p = latestPlacement
-                                                        activeGesture = ActiveGridGesture(
-                                                            id = p.id,
-                                                            isResizing = false,
-                                                            previewCol = p.col,
-                                                            previewRow = p.row,
-                                                            previewColSpan = p.colSpan,
-                                                            previewRowSpan = p.rowSpan
-                                                        )
+                                .pointerInput(placement.id) {
+                                    awaitEachGesture {
+                                        val startedInEditMode = latestEditMode
+                                        val initialPass = if (startedInEditMode) PointerEventPass.Initial else PointerEventPass.Main
+                                        val down = awaitFirstDown(requireUnconsumed = false, pass = initialPass)
+                                        var dragging = false
+                                        var dragPointerId = down.id
+                                        var committedMove: Triple<HomeWidgetId, Int, Int>? = null
+                                        try {
+                                            if (startedInEditMode) {
+                                                // Block child clicks while in edit mode.
+                                                down.consume()
+                                                var slopX = 0f
+                                                var slopY = 0f
+                                                val touchSlop = viewConfiguration.touchSlop
+                                                while (true) {
+                                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                                    val change = event.changes.firstOrNull { it.id == dragPointerId }
+                                                        ?: break
+                                                    if (!change.pressed) {
+                                                        change.consume()
+                                                        break
                                                     }
-                                                },
-                                                onDrag = { change, dragAmount ->
-                                                    val cur = activeGesture ?: return@detectDragGesturesAfterLongPress
-                                                    if (cur.id != latestPlacement.id || cur.isResizing) return@detectDragGesturesAfterLongPress
-                                                    change.consume()
-                                                    localDragX += dragAmount.x
-                                                    localDragY += dragAmount.y
-                                                    val p = latestPlacement
-                                                    val nextCol = (p.col + (localDragX / colStridePx).roundToInt())
-                                                        .coerceIn(0, columns - p.colSpan)
-                                                    val nextRow = (p.row + (localDragY / rowStridePx).roundToInt())
-                                                        .coerceAtLeast(0)
-                                                    if (nextCol != cur.previewCol || nextRow != cur.previewRow) {
-                                                        HealthHaptics.selectionTick(view, hapticsEnabled)
+                                                    val delta = change.positionChange()
+                                                    if (!dragging) {
+                                                        slopX += delta.x
+                                                        slopY += delta.y
+                                                        if (hypot(slopX, slopY) > touchSlop) {
+                                                            dragging = true
+                                                            HealthHaptics.selectionTick(view, hapticsEnabled)
+                                                            localDragX = slopX
+                                                            localDragY = slopY
+                                                            val p = latestPlacement
+                                                            val nextCol = (p.col + (localDragX / colStridePx).roundToInt())
+                                                                .coerceIn(0, columns - p.colSpan)
+                                                            val nextRow = (p.row + (localDragY / rowStridePx).roundToInt())
+                                                                .coerceAtLeast(0)
+                                                            activeGesture = ActiveGridGesture(
+                                                                id = p.id,
+                                                                isResizing = false,
+                                                                previewCol = nextCol,
+                                                                previewRow = nextRow,
+                                                                previewColSpan = p.colSpan,
+                                                                previewRowSpan = p.rowSpan,
+                                                                dragOffsetX = localDragX,
+                                                                dragOffsetY = localDragY
+                                                            )
+                                                            change.consume()
+                                                        }
+                                                    } else {
+                                                        val cur = activeGesture
+                                                        if (cur != null && cur.id == latestPlacement.id && !cur.isResizing) {
+                                                            change.consume()
+                                                            localDragX += delta.x
+                                                            localDragY += delta.y
+                                                            val p = latestPlacement
+                                                            val nextCol = (p.col + (localDragX / colStridePx).roundToInt())
+                                                                .coerceIn(0, columns - p.colSpan)
+                                                            val nextRow = (p.row + (localDragY / rowStridePx).roundToInt())
+                                                                .coerceAtLeast(0)
+                                                            if (nextCol != cur.previewCol || nextRow != cur.previewRow) {
+                                                                HealthHaptics.selectionTick(view, hapticsEnabled)
+                                                            }
+                                                            activeGesture = cur.copy(
+                                                                previewCol = nextCol,
+                                                                previewRow = nextRow,
+                                                                dragOffsetX = localDragX,
+                                                                dragOffsetY = localDragY
+                                                            )
+                                                        }
                                                     }
-                                                    activeGesture = cur.copy(
-                                                        previewCol = nextCol,
-                                                        previewRow = nextRow,
-                                                        dragOffsetX = localDragX,
-                                                        dragOffsetY = localDragY
-                                                    )
-                                                },
-                                                onDragEnd = {
-                                                    val cur = activeGesture
-                                                    activeGesture = null
-                                                    localDragX = 0f
-                                                    localDragY = 0f
-                                                    if (cur != null && cur.id == latestPlacement.id) {
-                                                        HealthHaptics.confirm(view, hapticsEnabled)
-                                                        latestMove(cur.id, cur.previewCol, cur.previewRow)
-                                                    }
-                                                },
-                                                onDragCancel = {
-                                                    activeGesture = null
-                                                    localDragX = 0f
-                                                    localDragY = 0f
                                                 }
-                                            )
+                                            } else {
+                                                val longPress = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+                                                dragPointerId = longPress.id
+                                                dragging = true
+                                                longPress.consume()
+                                                HealthHaptics.confirm(view, hapticsEnabled)
+                                                latestEnterEdit()
+                                                localDragX = 0f
+                                                localDragY = 0f
+                                                val pStart = latestPlacement
+                                                activeGesture = ActiveGridGesture(
+                                                    id = pStart.id,
+                                                    isResizing = false,
+                                                    previewCol = pStart.col,
+                                                    previewRow = pStart.row,
+                                                    previewColSpan = pStart.colSpan,
+                                                    previewRowSpan = pStart.rowSpan
+                                                )
+                                                while (true) {
+                                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                                    val change = event.changes.firstOrNull { it.id == dragPointerId }
+                                                        ?: break
+                                                    if (!change.pressed) {
+                                                        change.consume()
+                                                        break
+                                                    }
+                                                    val cur = activeGesture
+                                                    if (cur != null && cur.id == latestPlacement.id && !cur.isResizing) {
+                                                        val delta = change.positionChange()
+                                                        if (delta != Offset.Zero) {
+                                                            change.consume()
+                                                            localDragX += delta.x
+                                                            localDragY += delta.y
+                                                            val p = latestPlacement
+                                                            val nextCol = (p.col + (localDragX / colStridePx).roundToInt())
+                                                                .coerceIn(0, columns - p.colSpan)
+                                                            val nextRow = (p.row + (localDragY / rowStridePx).roundToInt())
+                                                                .coerceAtLeast(0)
+                                                            if (nextCol != cur.previewCol || nextRow != cur.previewRow) {
+                                                                HealthHaptics.selectionTick(view, hapticsEnabled)
+                                                            }
+                                                            activeGesture = cur.copy(
+                                                                previewCol = nextCol,
+                                                                previewRow = nextRow,
+                                                                dragOffsetX = localDragX,
+                                                                dragOffsetY = localDragY
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            if (dragging) {
+                                                val cur = activeGesture
+                                                if (cur != null && cur.id == latestPlacement.id && !cur.isResizing) {
+                                                    committedMove = Triple(cur.id, cur.previewCol, cur.previewRow)
+                                                }
+                                            }
+                                        } finally {
+                                            if (dragging) {
+                                                val cur = activeGesture
+                                                if (cur != null && cur.id == latestPlacement.id && !cur.isResizing) {
+                                                    activeGesture = null
+                                                }
+                                                localDragX = 0f
+                                                localDragY = 0f
+                                            }
                                         }
-                                    } else {
-                                        Modifier
+                                        committedMove?.let { (id, col, row) ->
+                                            HealthHaptics.confirm(view, hapticsEnabled)
+                                            latestMove(id, col, row)
+                                        }
                                     }
-                                )
+                                }
                         ) {
                             content(placement, displayTier, cellWidth, cellHeight)
                         }
 
-                        // Edit-mode overlay: drag-to-move layer, span badge, hide button, and corner resize handle.
+                        // Edit-mode overlay: visual tint layer, span badge, hide button, and corner resize handle.
                         if (editMode) {
                             Box(
                                 modifier = Modifier
@@ -432,72 +523,24 @@ fun HomeWidgetGridCanvas(
                                         if (isActive) colors.primary.copy(alpha = 0.08f)
                                         else colors.surface.copy(alpha = if (isDark) 0.08f else 0.06f)
                                     )
-                                    .pointerInput(placement.id) {
-                                        detectDragGestures(
-                                            onDragStart = {
-                                                HealthHaptics.selectionTick(view, hapticsEnabled)
-                                                localDragX = 0f
-                                                localDragY = 0f
-                                                val p = latestPlacement
-                                                activeGesture = ActiveGridGesture(
-                                                    id = p.id,
-                                                    isResizing = false,
-                                                    previewCol = p.col,
-                                                    previewRow = p.row,
-                                                    previewColSpan = p.colSpan,
-                                                    previewRowSpan = p.rowSpan
-                                                )
-                                            },
-                                            onDrag = { change, dragAmount ->
-                                                val cur = activeGesture ?: return@detectDragGestures
-                                                if (cur.id != latestPlacement.id || cur.isResizing) return@detectDragGestures
-                                                change.consume()
-                                                localDragX += dragAmount.x
-                                                localDragY += dragAmount.y
-                                                val p = latestPlacement
-                                                val nextCol = (p.col + (localDragX / colStridePx).roundToInt())
-                                                    .coerceIn(0, columns - p.colSpan)
-                                                val nextRow = (p.row + (localDragY / rowStridePx).roundToInt())
-                                                    .coerceAtLeast(0)
-                                                if (nextCol != cur.previewCol || nextRow != cur.previewRow) {
-                                                    HealthHaptics.selectionTick(view, hapticsEnabled)
-                                                }
-                                                activeGesture = cur.copy(
-                                                    previewCol = nextCol,
-                                                    previewRow = nextRow,
-                                                    dragOffsetX = localDragX,
-                                                    dragOffsetY = localDragY
-                                                )
-                                            },
-                                            onDragEnd = {
-                                                val cur = activeGesture
-                                                activeGesture = null
-                                                localDragX = 0f
-                                                localDragY = 0f
-                                                if (cur != null && cur.id == latestPlacement.id) {
-                                                    HealthHaptics.confirm(view, hapticsEnabled)
-                                                    latestMove(cur.id, cur.previewCol, cur.previewRow)
-                                                }
-                                            },
-                                            onDragCancel = {
-                                                activeGesture = null
-                                                localDragX = 0f
-                                                localDragY = 0f
-                                            }
-                                        )
-                                    }
                             )
 
-                            // Compact span indicator pill while resizing or on larger widgets
+                            // Span pill floats above the tile while active to prevent colliding with hide/resize controls on 1×1 widgets.
                             if (isActive || (targetColSpan >= 2 && targetRowSpan >= 1)) {
                                 Surface(
                                     shape = CircleShape,
                                     color = if (isActive) colors.primary else colors.surfaceContainerHighest.copy(alpha = 0.90f),
                                     contentColor = if (isActive) colors.onPrimary else colors.onSurface,
                                     shadowElevation = 2.dp,
-                                    modifier = Modifier
-                                        .align(Alignment.TopStart)
-                                        .padding(6.dp)
+                                    modifier = if (isActive) {
+                                        Modifier
+                                            .align(Alignment.TopCenter)
+                                            .offset(y = (-24).dp)
+                                    } else {
+                                        Modifier
+                                            .align(Alignment.TopStart)
+                                            .padding(6.dp)
+                                    }
                                 ) {
                                     Text(
                                         text = "${targetColSpan}×${targetRowSpan}",
@@ -508,16 +551,15 @@ fun HomeWidgetGridCanvas(
                                 }
                             }
 
-                            // Hide widget control (48dp touch target, compact visual circle)
+                            // Hide widget control (48dp touch target with ripple indication)
                             if (canHideMore) {
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
                                         .size(HealthSpacing.TouchTarget)
+                                        .clip(CircleShape)
                                         .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null,
                                             role = Role.Button,
                                             onClick = {
                                                 HealthHaptics.selectionTick(view, hapticsEnabled)
